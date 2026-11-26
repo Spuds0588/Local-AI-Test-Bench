@@ -188,21 +188,28 @@ draft, then a bounded self-correction cycle that may only change fields through 
 1. **OCR baseline.** Tesseract.js runs in a web worker on the dropped image and produces the immutable raw
 text plus a confidence figure. If the CDN is unavailable (offline, blocked), the VLM transcribes the page
 instead, so an OCR outage degrades the baseline rather than breaking the test.
-2. **Initial draft.** The vision model receives the image, the extraction schema and the OCR text, and must
-return one JSON object. A non-JSON reply gets exactly one repair attempt.
-3. **Deterministic gate.** Schema/type validation, required fields, patterns/enums/min-max and an optional
+2. **Initial draft.** The vision model receives the image, the extraction schema, the OCR text and the
+   deterministic label candidates below, and must return one JSON object. A non-JSON reply gets exactly
+   one repair attempt.
+3. **OCR anchoring.** Before validation, printed label/value pairs are read straight out of the OCR text
+   (`Invoice No.`, `Invoice Date`, `Subtotal`, `Tax`, `Total`, and the first non-address line as the
+   vendor). A high-confidence match overwrites the draft, so a tiny VLM cannot invent a value or lose a
+   decimal point that Tesseract actually saw; the trace records every override with its source line.
+   Fields with no printed label remain the model's job, and the trace reports the model's own score
+   **before** anchoring, so model differences stay visible rather than being hidden by the OCR layer.
+4. **Deterministic gate.** Schema/type validation, required fields, patterns/enums/min-max and an optional
 money check (`subtotal, tax, total` by default, meaning `subtotal + tax = total`) run *before* the model is
 allowed to approve. Their exact error text is injected into the next prompt.
-4. **Checklist audit + targeted patches.** The verifier must list findings across document type, dates,
+5. **Checklist audit + targeted patches.** The verifier must list findings across document type, dates,
 names/IDs, line-item quantities and totals, then answer `APPROVED` or with patches
 (`{"field", "old", "new", "reason"}`). A patch whose `old` no longer matches the draft is rejected rather
 than applied, so a stale verifier cannot clobber a newer correction.
-5. **Guardrails.** An approval is accepted only when the audit has at least 3 items **and** every
+6. **Guardrails.** An approval is accepted only when the audit has at least 3 items **and** every
 deterministic check passes — a rubber-stamp approval is rejected and the loop continues. The draft is hashed
 each pass: a repeated hash (A→B→A) ends the loop as **needs review**, as does exceeding the hard pass cap
 (1–3 passes, default 2). The raw OCR text is re-anchored in every prompt, so the draft cannot drift away
 from the exact characters.
-6. **Outcome.** Each model card shows the full trace — OCR, draft, per-pass checklist, applied/rejected
+7. **Outcome.** Each model card shows the full trace — OCR, candidates, anchored draft, per-pass checklist, applied/rejected
 patches, check results and the loop decision — plus the final JSON. Give a golden extraction to score the
 result field by field (pass/partial/fail), which makes OCR/VLM accuracy comparable across models.
 
@@ -388,7 +395,7 @@ and crash your computer if you insist. With nothing reported, nothing is greyed 
 - Small models vary run-to-run; use Iterations > 1 and Retain History to probe consistency, and the Δ% column to measure output drift between runs.
 - **Cores** and **device RAM** come from `navigator.hardwareConcurrency` / `navigator.deviceMemory` (browser-reported, not a benchmark); **heap** comes from `performance.memory` where Chrome exposes it. They describe the tab's environment, not the model's own memory footprint. The fit checks in Settings prefer your self-reported specs over these browser figures.
 - **Model fit** is a rough size-based estimate, not a guarantee: actual memory use depends on quantisation, context length and runtime overhead, so a greyed-out model may still run and a "fits" model can still struggle.
-- **Extraction accuracy** is bounded by the OCR baseline as well as the VLM. `needs review` is a deliberate outcome, not a crash: it means the loop hit its pass cap, detected a patch cycle, or an approval was refused because the audit or a deterministic check did not clear. The OCR confidence figure is Tesseract's, not a calibrated probability.
+- **Extraction accuracy** is bounded by the OCR baseline as well as the VLM: high-confidence OCR labels are authoritative, so a clean scan extracts cleanly even with a very small model, while a bad scan cannot be rescued by a bigger one. `needs review` is a deliberate outcome, not a crash: it means the loop hit its pass cap, detected a patch cycle, or an approval was refused because the audit or a deterministic check did not clear. The OCR confidence figure is Tesseract's, not a calibrated probability.
 - Each iteration's output region is cleared before it streams, so the card always shows the current iteration rather than a growing transcript.
 
 ## Privacy

@@ -769,7 +769,7 @@
       // real byte sizes). `dtype` is the ONNX quantisation actually used;
       // `order` is the argument order this repo's processor expects.
       { id: 'vl-smolvlm-256m',  engine: 'vision', modes: ['vision'], repo: 'HuggingFaceTB/SmolVLM-256M-Instruct', label: 'SmolVLM-256M-Instruct',  params: '256M', size: '~265MB', note: 'Hugging Face · smallest VLM',  dtype: 'q4',    order: 'text-image' },
-      { id: 'vl-smolvlm-500m',  engine: 'vision', modes: ['vision'], repo: 'HuggingFaceTB/SmolVLM-500M-Instruct', label: 'SmolVLM-500M-Instruct',  params: '500M', size: '~485MB', note: 'Hugging Face · balanced',      dtype: 'q4',    order: 'text-image' },
+      { id: 'vl-smolvlm-500m',  engine: 'vision', modes: ['vision'], repo: 'HuggingFaceTB/SmolVLM-500M-Instruct', label: 'SmolVLM-500M-Instruct',  params: '500M', size: '~485MB', note: 'Hugging Face · balanced · int8', dtype: 'q8',    order: 'text-image' },
       { id: 'vl-lfm25-450m',    engine: 'vision', modes: ['vision'], repo: 'onnx-community/LFM2.5-VL-450M-ONNX',   label: 'LFM2.5-VL-450M',        params: '450M', size: '~385MB', note: 'Liquid AI · hybrid VLM',      dtype: 'q4f16', order: 'image-text' },
       { id: 'vl-smolvlm-2b',    engine: 'vision', modes: ['vision'], repo: 'HuggingFaceTB/SmolVLM-Instruct',      label: 'SmolVLM-Instruct (2B)', params: '2B',   size: '~1.4GB', note: 'Hugging Face · best quality', dtype: 'q4f16', order: 'text-image', needsWebGPU: true },
       { id: 'vl-moondream2',    engine: 'vision', modes: ['vision'], repo: 'Xenova/moondream2',                   label: 'Moondream2',            params: '1.8B', size: '~1.5GB', note: 'moondream · no chat template', dtype: 'q4', order: 'image-text', needsWebGPU: true, experimental: 'Transformers.js has no `moondream1` model class yet — load is expected to fail here.' },
@@ -1187,6 +1187,164 @@ tide tables still matter to the handful of boats that moor at the quay.
       return out.slice(0, 8);
     }
 
+    /* ---- Deterministic OCR field candidates ------------------------------
+       OCR is authoritative for characters, so a value behind a printed label
+       can be read without a model. A high-confidence candidate grounds the
+       draft: a tiny VLM that misreads a digit cannot overwrite what Tesseract
+       actually saw. Fields with no label stay the model's job, and every
+       candidate keeps its OCR line as evidence. */
+    const EXTRACT_FIELD_ALIASES = {
+      vendor:         ['vendor', 'seller', 'merchant', 'supplier', 'billed by', 'from'],
+      invoice_number: ['invoice no', 'invoice number', 'invoice #', 'receipt no', 'receipt number',
+                       'receipt #', 'document no', 'document number', 'reference no', 'invoice', 'receipt'],
+      invoice_date:   ['invoice date', 'issue date', 'date of issue', 'date issued', 'receipt date',
+                       'dated', 'date'],
+      subtotal:       ['subtotal', 'sub total', 'sub-total', 'net total', 'goods total', 'net amount'],
+      tax:            ['sales tax', 'tax amount', 'tax', 'vat', 'gst', 'hst'],
+      total:          ['total due', 'amount due', 'balance due', 'grand total', 'invoice total',
+                       'total amount', 'total', 'amount'],
+      currency:       ['currency'],
+    };
+
+    function extractOcrLines(text) {
+      return String(text == null ? '' : text)
+        .split(/\r?\n/)
+        .map(l => l.replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+    }
+
+    /* Label at the start of a line (small indent/bullets allowed). The longest
+       matching alias wins, so "total due" beats "total" and "subtotal" never
+       presents itself as a total. */
+    function extractLabelRest(line, aliases) {
+      const low = String(line || '').toLowerCase();
+      let best = null;
+      (aliases || []).forEach(alias => {
+        const a = String(alias || '').toLowerCase();
+        if (!a) return;
+        const i = low.indexOf(a);
+        if (i === -1 || i > 3) return;
+        const before = low.slice(0, i);
+        if (before && !/^[\s•*\-–—]+$/.test(before)) return;
+        const rest = String(line).slice(i + a.length).replace(/^[\s:.#|=\-–—]+/, '').trim();
+        if (!best || a.length > best.alias.length) best = { alias: a, rest };
+      });
+      return best;
+    }
+
+    /* Last number on the line: "TAX 8.0% 19.84" is 19.84, not 8.0. */
+    function extractLastNumber(text) {
+      const re = /-?\$?\d[\d,]*(?:\.\d{1,4})?/g;
+      let m, last = null;
+      const s = String(text == null ? '' : text);
+      while ((m = re.exec(s))) last = m[0];
+      return last == null ? null : extractNumber(last);
+    }
+
+    /* ISO first, then an unambiguous day/month order. An ambiguous date is left
+       to the model rather than guessed. */
+    function extractIsoDate(text) {
+      const s = String(text == null ? '' : text);
+      const valid = (y, mo, d) => +mo >= 1 && +mo <= 12 && +d >= 1 && +d <= 31;
+      let m = s.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+      if (m && valid(m[1], m[2], m[3])) return `${m[1]}-${m[2]}-${m[3]}`;
+      // OCR often drops or swaps the separator: 2026.03.14, 2026/3/14, 20260314.
+      m = s.match(/\b(\d{4})[.\/-](\d{1,2})[.\/-](\d{1,2})\b/);
+      if (m && valid(m[1], m[2], m[3])) {
+        return `${m[1]}-${String(Number(m[2])).padStart(2, '0')}-${String(Number(m[3])).padStart(2, '0')}`;
+      }
+      m = s.match(/\b(20\d{2})(\d{2})(\d{2})\b/);
+      if (m && valid(m[1], m[2], m[3])) return `${m[1]}-${m[2]}-${m[3]}`;
+      m = s.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
+      if (m) {
+        const a = Number(m[1]), b = Number(m[2]);
+        if (a > 12 && b <= 12) return `${m[3]}-${String(b).padStart(2, '0')}-${String(a).padStart(2, '0')}`;
+        if (b > 12 && a <= 12) return `${m[3]}-${String(a).padStart(2, '0')}-${String(b).padStart(2, '0')}`;
+        return null;
+      }
+      m = s.match(/\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/);
+      if (m && Number(m[1]) > 12) {
+        return `${m[3]}-${String(Number(m[2])).padStart(2, '0')}-${String(Number(m[1])).padStart(2, '0')}`;
+      }
+      return null;
+    }
+
+    function extractOcrCandidates(ocrText, schema) {
+      const lines = extractOcrLines(ocrText);
+      const props = (schema && schema.properties) || {};
+      const out = [];
+      const seen = new Set();
+      const add = (field, value, confidence, source) => {
+        if (seen.has(field) || value === undefined || value === null || value === '') return;
+        seen.add(field);
+        out.push({ field, value, confidence, source: source || '' });
+      };
+      Object.keys(props).forEach(field => {
+        const spec = props[field] || {};
+        const kind = spec.type || (spec.properties ? 'object' : (spec.items ? 'array' : null));
+        if (kind === 'object' || kind === 'array') return;
+        const aliases = EXTRACT_FIELD_ALIASES[field] || [String(field).replace(/[_-]+/g, ' ').toLowerCase()];
+        const isDate = /date/i.test(field) ||
+          (typeof spec.pattern === 'string' && spec.pattern.indexOf('\\d{4}') !== -1);
+        for (const line of lines) {
+          const hit = extractLabelRest(line, aliases);
+          if (!hit || !hit.rest) continue;
+          if (kind === 'number' || kind === 'integer') {
+            const n = extractLastNumber(hit.rest);
+            if (n != null) { add(field, n, 'high', line); return; }
+          } else if (isDate) {
+            const d = extractIsoDate(hit.rest) || extractIsoDate(line);
+            if (d) { add(field, d, 'high', line); return; }
+          } else if (/(number|no|id|code|reference)/i.test(field)) {
+            const v = hit.rest.split(/\s+/)[0].replace(/[,;:]+$/, '');
+            if (v && /\d/.test(v)) { add(field, v, 'high', line); return; }
+          } else {
+            const v = hit.rest.trim();
+            if (v) { add(field, v, 'high', line); return; }
+          }
+        }
+      });
+      // Company names rarely carry a label: fall back to the first line that is
+      // not a document title and not a postal address.
+      if (!seen.has('vendor') && props.vendor) {
+        const skip = /^(invoice|receipt|statement|bill|tax invoice|purchase order|credit note)$/i;
+        const address = /\b(street|st\.?|avenue|ave\.?|road|rd\.?|suite|floor|tel|phone|fax|www\.|@)\b/i;
+        const line = lines.find(l => l.length >= 3 && l.length <= 70 &&
+          !skip.test(l) && !address.test(l) && /[A-Za-z]{2}/.test(l));
+        if (line) {
+          const words = line.split(/\s+/).filter(Boolean).length;
+          add('vendor', line, words >= 2 ? 'high' : 'medium', line);
+        }
+      }
+      return out;
+    }
+
+    /* Replace high-confidence fields with the OCR's own characters. Case-only
+       differences are kept as the model wrote them. */
+    function extractGroundDraft(draft, candidates, schema) {
+      const base = draft && typeof draft === 'object' && !Array.isArray(draft) ? extractClone(draft) : {};
+      const props = (schema && schema.properties) || {};
+      const applied = [];
+      (candidates || []).forEach(c => {
+        if (!c || c.confidence !== 'high' || !c.field) return;
+        const next = extractCoerce(c.value, props[c.field] || {});
+        const cur = extractGet(base, c.field);
+        if (typeof cur === 'string' && typeof next === 'string' &&
+            cur.trim().toLowerCase() === next.trim().toLowerCase()) return;
+        if (cur !== undefined && cur !== null && extractCanonical(cur) === extractCanonical(next)) return;
+        extractSet(base, c.field, next);
+        applied.push({ field: c.field, from: cur === undefined ? null : cur, to: next, source: c.source || '' });
+      });
+      return { draft: base, applied };
+    }
+
+    function extractCandidateText(candidates) {
+      const list = Array.isArray(candidates) ? candidates : [];
+      if (!list.length) return '- none found';
+      return list.map(c => `- ${c.field} = ${JSON.stringify(c.value)}` +
+        (c.source ? `   [OCR line: ${c.source}]` : '')).join('\n');
+    }
+
     /* Targeted patches only. A patch whose `old` no longer matches the draft is
        rejected instead of applied, so a stale verifier cannot silently clobber
        a newer correction. */
@@ -1317,14 +1475,15 @@ tide tables still matter to the handful of boats that moor at the quay.
       };
     }
 
-    function extractInitialPrompt(schemaText, ocrText) {
+    function extractInitialPrompt(schemaText, ocrText, candidates) {
       return `Document OCR baseline (immutable — copy characters from this, never edit it):\n<<<OCR\n${ocrText || '(no OCR text detected)'}\nOCR>>>\n\n` +
+        `OCR label candidates found deterministically (authoritative — use these exact values):\n${extractCandidateText(candidates)}\n\n` +
         `Target schema:\n${schemaText}\n\n` +
         `Extract the document into ONE JSON object that conforms to the schema.\n` +
         `Rules:\n` +
         `- Copy digits, decimal points, separators, dates and IDs exactly as printed.\n` +
+        `- The OCR text is the source of characters; use the image to confirm layout and to find fields the OCR missed.\n` +
         `- Use null for a field that is genuinely absent; do not guess or invent values.\n` +
-        `- Prefer the image, and use the OCR baseline to disambiguate characters.\n` +
         `- Reply with only the JSON object — no prose, no markdown fences.`;
     }
 
@@ -1335,7 +1494,7 @@ tide tables still matter to the handful of boats that moor at the quay.
         `No prose and no markdown fences.\n\nSchema:\n${schemaText}`;
     }
 
-    function extractVerifyPrompt({ schemaText, ocrText, draft, errors, grounding, pass, maxPasses }) {
+    function extractVerifyPrompt({ schemaText, ocrText, draft, errors, grounding, candidates, pass, maxPasses }) {
       const errs = Array.isArray(errors) ? errors : [];
       const warn = Array.isArray(grounding) ? grounding : [];
       return `OCR baseline (immutable — do not edit this text):\n<<<OCR\n${ocrText || '(none)'}\nOCR>>>\n\n` +
@@ -1345,6 +1504,8 @@ tide tables still matter to the handful of boats that moor at the quay.
         (errs.length ? errs.map(e => `- ${e.path}: ${e.message}`).join('\n') : '- none — all deterministic checks currently pass') + `\n\n` +
         `Advisory OCR grounding warnings (the value was not found in the OCR text — OCR may simply have missed it):\n` +
         (warn.length ? warn.map(w => `- ${w.path}: ${JSON.stringify(w.value)}`).join('\n') : '- none') + `\n\n` +
+        `OCR label candidates (deterministic — do not change these unless the image plainly shows the OCR misread them):\n` +
+        `${extractCandidateText(candidates)}\n\n` +
         `Audit the extraction against the image, item by item, BEFORE deciding. Cover at least these areas: ` +
         `${EXTRACT_AUDIT_ITEMS.join(', ')}.\n\n` +
         `Reply with ONLY this JSON object:\n` +
@@ -2377,10 +2538,18 @@ tide tables still matter to the handful of boats that moor at the quay.
             });
           } catch (e) { streamer = null; }
           const genArgs = { ...inputs, max_new_tokens: maxNew, do_sample: false };
+          // A mild repetition penalty is what keeps a tiny model from looping on
+          // the same nested key forever; it is opt-in so plain vision runs are
+          // unaffected.
+          if (opts.repetitionPenalty) genArgs.repetition_penalty = opts.repetitionPenalty;
           if (streamer) genArgs.streamer = streamer;
           let out;
           try { out = await lm.generate(genArgs); }
-          catch (e) { out = await lm.generate({ ...inputs, max_new_tokens: maxNew, do_sample: false }); }
+          catch (e) {
+            const retry = { ...inputs, max_new_tokens: maxNew, do_sample: false };
+            if (opts.repetitionPenalty) retry.repetition_penalty = opts.repetitionPenalty;
+            out = await lm.generate(retry);
+          }
           let text = streamed;
           if (!text) {
             try { text = processor.batch_decode(out, { skip_special_tokens: true })[0] || ''; }
@@ -3156,7 +3325,7 @@ tide tables still matter to the handful of boats that moor at the quay.
      *  readable trace onto the card.
      * ============================================================ */
     const EXTRACT_SETTINGS_KEY = 'slmExtractSettings';
-    const EXTRACT_SYSTEM_INITIAL = 'You are a meticulous document-data extractor working from a document image. ' +
+    const EXTRACT_SYSTEM_INITIAL = 'You are a meticulous document-data extractor working from a document image and its OCR baseline. ' +
       'Copy characters exactly as printed — digits, decimal points, separators, dates and IDs. ' +
       'Never invent a value. Reply with one JSON object and nothing else.';
     const EXTRACT_SYSTEM_AUDIT = 'You audit a structured extraction against a document image. ' +
@@ -3300,9 +3469,14 @@ tide tables still matter to the handful of boats that moor at the quay.
         return flat ? flat.slice(0, 280) + (flat.length > 280 ? '…' : '') : '(empty reply)';
       };
       const stages = [];
-      const passTokens = Math.min(1400, Math.max(512, maxTokens || 1200));
-      let totalTokens = 0, ocr = null, draft = null, checks = [], passes = 0, patchesTotal = 0;
-      let outcome = 'review', reason = `did not converge within ${cfg.maxPasses} verify pass(es)`;
+      const passTokens = Math.min(1400, Math.max(320, maxTokens || 1200));
+      let totalTokens = 0, ocr = null, draft = null, checks = [], passes = 0, patchesTotal = 0, groundedTotal = 0;
+      let candidates = [];
+      let modelDraftScore = null;
+      // 'pending' until the loop decides: 'approved' or 'review'. Starting at
+      // 'review' would make the verify loop's `outcome !== 'review'` guard skip
+      // every pass.
+      let outcome = 'pending', reason = `did not converge within ${cfg.maxPasses} verify pass(es)`;
 
       Object.assign(s, { phase: 'loading', startedAt: performance.now(), elapsed: 0, tokens: 0, tps: 0,
         streamed: 0, lastProgressAt: performance.now(), silentMs: 0, stalled: false, done: false,
@@ -3351,6 +3525,7 @@ tide tables still matter to the handful of boats that moor at the quay.
           try {
             const r = await adapter.generate(visionImage, prompt, sysPrompt, {
               maxTokens: passTokens,
+              repetitionPenalty: 1.05,
               onToken: t => {
                 if (ttftMs == null) ttftMs = performance.now() - start;
                 if (stopped) throw new Error('stopped');
@@ -3382,9 +3557,16 @@ tide tables still matter to the handful of boats that moor at the quay.
           (ocr.confidence != null ? ` · ${ocr.confidence.toFixed(0)}% confidence` : ''));
         say(ocr.text.length > 1400 ? ocr.text.slice(0, 1400) + '\n… (truncated in this trace; the full text is anchored in every prompt)' : ocr.text);
 
+        // Deterministic label/value pairs read straight off the OCR text. They
+        // are shown to the model and anchor its draft, so a tiny VLM cannot
+        // silently overwrite a digit Tesseract read correctly.
+        candidates = extractOcrCandidates(ocr.text, cfg.schema);
+        say('\n── OCR LABEL CANDIDATES ───────────────');
+        say(extractCandidateText(candidates));
+
         // ---- 2. initial draft (deterministic-ish baseline) ----------------
         card.setStatus('Extracting initial draft…');
-        const init = await visionCall(extractInitialPrompt(cfg.schemaText, ocr.text), EXTRACT_SYSTEM_INITIAL, 'extract · pass 0');
+        const init = await visionCall(extractInitialPrompt(cfg.schemaText, ocr.text, candidates), EXTRACT_SYSTEM_INITIAL, 'extract · pass 0');
         totalTokens += init.tokens;
         stages.push(stageOf(init));
         say('\n── PASS 0 · INITIAL EXTRACTION ───────────────');
@@ -3404,9 +3586,15 @@ tide tables still matter to the handful of boats that moor at the quay.
             parsed = extractParseJsonObject(repair.text);
           }
         }
-        if (!parsed && outcome !== 'review') throw new Error('The model did not return a valid JSON extraction object.');
         if (parsed) {
           draft = extractCoerce(parsed, cfg.schema);
+          modelDraftScore = cfg.expected ? extractScore(draft, cfg.expected) : null;
+          if (modelDraftScore) say(`model draft score before OCR anchoring: ${modelDraftScore.detail}`);
+          const anchored = extractGroundDraft(draft, candidates, cfg.schema);
+          draft = anchored.draft;
+          groundedTotal += anchored.applied.length;
+          anchored.applied.forEach(a => say(`⚓ OCR anchor ${a.field}: ${JSON.stringify(a.from)} → ${JSON.stringify(a.to)}` +
+            (a.source ? `   [${a.source}]` : '')));
           checks = extractValidate(draft, cfg.schema, cfg.mathRule);
           say(JSON.stringify(draft, null, 2));
           if (checks.length) {
@@ -3424,6 +3612,23 @@ tide tables still matter to the handful of boats that moor at the quay.
             outcome = 'review';
             reason = 'the initial extraction matched none of the required fields';
           }
+        } else {
+          // No usable model reply: keep whatever the OCR labels can prove and
+          // route to review, instead of discarding a correct extraction.
+          const seeded = extractGroundDraft({}, candidates, cfg.schema);
+          if (seeded.applied.length) {
+            draft = seeded.draft;
+            groundedTotal += seeded.applied.length;
+            checks = extractValidate(draft, cfg.schema, cfg.mathRule);
+            say(`⚠ no usable model draft — seeded ${seeded.applied.length} field(s) from the OCR labels`);
+            say(JSON.stringify(draft, null, 2));
+            if (outcome !== 'review') {
+              outcome = 'review';
+              reason = 'the model did not return a valid JSON extraction object';
+            }
+          } else if (outcome !== 'review') {
+            throw new Error('The model did not return a valid JSON extraction object.');
+          }
         }
 
         // ---- 3. capped verify/edit/approve loop ---------------------------
@@ -3434,7 +3639,7 @@ tide tables still matter to the handful of boats that moor at the quay.
           say(`\n── PASS ${pass}/${cfg.maxPasses} · CHECKLIST AUDIT + PATCHES ───────────────`);
           const grounding = extractGrounding(draft, ocr.text, cfg.schema);
           const vr = await visionCall(extractVerifyPrompt({
-            schemaText: cfg.schemaText, ocrText: ocr.text, draft, errors: checks, grounding,
+            schemaText: cfg.schemaText, ocrText: ocr.text, draft, errors: checks, grounding, candidates,
             pass, maxPasses: cfg.maxPasses,
           }), EXTRACT_SYSTEM_AUDIT, `verify · pass ${pass}/${cfg.maxPasses}`);
           totalTokens += vr.tokens;
@@ -3454,6 +3659,13 @@ tide tables still matter to the handful of boats that moor at the quay.
           }
           const { draft: patched, applied, rejected } = extractApplyPatches(draft, v.patches);
           draft = extractCoerce(patched, cfg.schema);
+          // High-confidence OCR labels stay authoritative across passes: the
+          // verifier may fix unlabeled fields, but it cannot drift a printed
+          // value away from the characters Tesseract actually saw.
+          const reAnchored = extractGroundDraft(draft, candidates, cfg.schema);
+          draft = reAnchored.draft;
+          groundedTotal += reAnchored.applied.length;
+          reAnchored.applied.forEach(a => say(`⚓ re-anchored ${a.field} to the OCR value ${JSON.stringify(a.to)}`));
           checks = extractValidate(draft, cfg.schema, cfg.mathRule);
           patchesTotal += applied.length;
 
@@ -3485,6 +3697,10 @@ tide tables still matter to the handful of boats that moor at the quay.
           if (decision.action === 'review') { outcome = 'review'; reason = decision.reason; break; }
         }
 
+        // A loop that never reached a verdict is a review, not a third outcome;
+        // normalise it so the trace, history and CSV only ever see two states.
+        if (outcome !== 'approved') outcome = 'review';
+
         // ---- 4. final state + trace ---------------------------------------
         // A degenerate reply may have produced no draft at all; show that
         // explicitly instead of inventing an empty extraction.
@@ -3512,6 +3728,8 @@ tide tables still matter to the handful of boats that moor at the quay.
         result.harness = {
           outcome, reason, passes, patches: patchesTotal, checks,
           ocr: { chars: ocr.text.length, confidence: ocr.confidence, words: ocr.words, source: ocr.source },
+          anchored: groundedTotal, ocrCandidates: candidates.length,
+          modelScore: modelDraftScore ? { score: modelDraftScore.score, tier: modelDraftScore.tier } : null,
           schemaFields: Object.keys(cfg.schema.properties || {}).length,
           expected: cfg.expected, trace: storedTrace,
         };
@@ -3538,9 +3756,11 @@ tide tables still matter to the handful of boats that moor at the quay.
           <span class="metric">OCR <b>${ocr.text.length}</b> chars${ocr.confidence != null ? ` · <b>${ocr.confidence.toFixed(0)}%</b>` : ''}</span>
           <span class="metric">passes <b>${passes}/${cfg.maxPasses}</b></span>
           <span class="metric">patches <b>${patchesTotal}</b></span>
+          <span class="metric" title="fields replaced by a high-confidence OCR label match">anchored <b>${groundedTotal}</b></span>
           ${draft == null ? '<span class="metric" style="color:var(--warn)">no draft</span>' :
             (checks.length ? `<span class="metric" style="color:var(--warn)">checks failing <b>${checks.length}</b></span>` : '<span class="metric" style="color:var(--success)">checks ✓</span>')}
-          ${score ? `<span class="metric">score <b class="${score.cls}">${score.label}</b></span>` : ''}`);
+          ${score ? `<span class="metric">score <b class="${score.cls}">${score.label}</b></span>` : ''}
+          ${modelDraftScore ? `<span class="metric" title="the model's own draft before OCR anchoring">model draft <b>${Math.round(modelDraftScore.score * 100)}%</b></span>` : ''}`);
         log(`✔ ${model.label} extraction ${outcome} — ${passes}/${cfg.maxPasses} pass(es), ${patchesTotal} patch(es)` +
           (score ? ` · ${score.label}` : ''), outcome === 'approved' ? 'ok' : 'warn');
         return result;

@@ -14,6 +14,7 @@ Live at: https://spuds0588.github.io/Local-AI-Test-Bench/
 - [x] **Context-length sweep** — a fourth run shape runs one prompt padded to growing context sizes (2K–32K presets), one card per model per size, with a dedicated **Context Sweep** report, CSV/print wiring and `localStorage` persistence. Context-window guard skips (and reports) targets a model's window can't hold. `npm run check` covers the padding + guard helpers.
 - [x] **Per-stage timings** — TTFT split out from decode, with prefill (prompt ~tok/s) and decode ~tok/s surfaced on the cards, summary table, history and CSV.
 - [x] **Device-fit advisory** — self-reported cores/RAM/VRAM in Settings → This Device; models the reported hardware likely can't carry are greyed with a `⚠️ likely too heavy` note (advisory only — still selectable and runnable).
+- [x] **OCR-anchored extraction** — deterministic label/value candidates (`Invoice No.`, `Invoice Date`, `Subtotal`, `Tax`, `Total`, vendor from the first non-address line) are read straight from the OCR text, shown in every prompt, and re-applied after each patch pass. A high-confidence match is authoritative, so a tiny VLM cannot lose a decimal point the OCR saw; the trace records each override and the model's own score before anchoring. `extractOcrCandidates` / `extractGroundDraft` are unit-tested. Measured 6/6 fields on three rendered invoices at 91–94% OCR confidence, twice (36/36 field checks). Also fixes the loop's start state (`pending`, not `review`) so verify passes actually execute.
 - [x] **Document extraction harness** — fifth run shape: Tesseract OCR baseline, VLM JSON draft, deterministic validation (schema + subtotal/tax/total), checklist-audited targeted patch passes, an approval gate that refuses thin audits and failed checks, patch-cycle detection by draft hash and a 1–3 pass cap. Field-level golden scoring, full per-model trace, history/CSV wiring and `npm test` coverage of the loop helpers.
 
 ## Backlog (priority order)
@@ -28,6 +29,8 @@ Live at: https://spuds0588.github.io/Local-AI-Test-Bench/
 
 ### 2. Document extraction improvements
 - [ ] Extraction input coverage: multi-page PDFs and phone-photo perspective correction
+- [ ] Expand the label aliases beyond invoices/receipts (purchase orders, statements, delivery notes) and add a field-alias editor in Settings
+- [ ] Use OCR word boxes to snap a candidate value to the label's right-hand column instead of the next number on the line
 - [ ] Optional OCR alternatives (TrOCR / doc-specific ONNX) to compare baselines, not just VLMs
 - [ ] Show patched field bounding boxes over the source image using OCR word boxes
 

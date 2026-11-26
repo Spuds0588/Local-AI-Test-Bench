@@ -207,7 +207,7 @@ check('extraction shape is registered', 'extract' in SHAPES);
 let EX = null;
 try {
   const exSrc = html.slice(exStart + '/* EXTRACT_BLOCK_START */'.length, exEnd);
-  EX = new Function(`${exSrc}\nreturn { EXTRACT_DEFAULT_SCHEMA, EXTRACT_MIN_AUDIT, EXTRACT_MAX_PATCHES, EXTRACT_DEFAULT_MATH,\n  extractValidate, extractMathRule, extractApplyPatches, extractNextStep, extractCanonical, extractHash };`)();
+  EX = new Function(`${exSrc}\nreturn { EXTRACT_DEFAULT_SCHEMA, EXTRACT_MIN_AUDIT, EXTRACT_MAX_PATCHES, EXTRACT_DEFAULT_MATH,\n  extractValidate, extractMathRule, extractApplyPatches, extractNextStep, extractCanonical, extractHash,\n  extractOcrCandidates, extractGroundDraft };`)();
   check('extraction helper block evaluates', true);
 } catch (e) { check('extraction helper block evaluates', false, e.message); }
 if (EX) {
@@ -218,6 +218,7 @@ if (EX) {
   check('default math spec parses to three fields', !!EX.extractMathRule(EX.EXTRACT_DEFAULT_MATH));
   check('anti-sycophancy audit minimum is at least 3', EX.EXTRACT_MIN_AUDIT >= 3, String(EX.EXTRACT_MIN_AUDIT));
   check('patch cap is bounded', EX.EXTRACT_MAX_PATCHES > 0 && EX.EXTRACT_MAX_PATCHES <= 100, String(EX.EXTRACT_MAX_PATCHES));
+  check('the extraction loop starts in a runnable state', /let outcome = 'pending'/.test(html));
   const emptyErrors = EX.extractValidate({}, schema, EX.extractMathRule(EX.EXTRACT_DEFAULT_MATH));
   check('an empty draft fails deterministic validation', emptyErrors.length >= schema.required.length,
     `${emptyErrors.length} error(s)`);
@@ -230,6 +231,16 @@ if (EX) {
   check('a clean approval is accepted', approval.action === 'approve', JSON.stringify(approval));
   const starved = EX.extractNextStep({ verdict: 'APPROVED', patchCount: 0, errors: [], audit: EX.EXTRACT_MIN_AUDIT - 1, hash: 'n', seenHashes: [], pass: 1, maxPasses: 2 });
   check('an approval with a thin audit is rejected', starved.action === 'continue' && starved.code === 'thin-audit', JSON.stringify(starved));
+  const labelText = 'ACME TOOLS\nInvoice No. INV-7\nInvoice Date 2026-05-01\nSubtotal 100.00\nTax 8.00\nTotal 108.00';
+  const cands = EX.extractOcrCandidates(labelText, schema);
+  check('OCR label candidates find the printed total',
+    cands.some(c => c.field === 'total' && c.value === 108), JSON.stringify(cands));
+  check('a subtotal is never used as the total',
+    cands.some(c => c.field === 'total' && /Total 108/.test(c.source)), JSON.stringify(cands));
+  const anchored = EX.extractGroundDraft({ total: 100 }, cands, schema);
+  check('grounding replaces a misread total with the OCR value',
+    anchored.draft.total === 108 &&
+    anchored.applied.some(a => a.field === 'total' && a.from === 100), JSON.stringify(anchored));
 }
 
 // ---- 5. Hub reachability -----------------------------------------------------

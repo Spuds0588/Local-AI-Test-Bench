@@ -33,6 +33,7 @@ const names = [
   'EXTRACT_AUDIT_ITEMS', 'EXTRACT_DEFAULT_SCHEMA',
   'extractParseJsonObject', 'extractPathParts', 'extractGet', 'extractSet', 'extractNumber',
   'extractCoerce', 'extractValidate', 'extractMathRule', 'extractGrounding', 'extractApplyPatches',
+  'extractOcrCandidates', 'extractGroundDraft', 'extractCandidateText',
   'extractCanonical', 'extractHash', 'extractNextStep', 'extractParseVerdict', 'extractScore',
   'extractInitialPrompt', 'extractRepairPrompt', 'extractVerifyPrompt', 'extractLooksDegenerate',
 ];
@@ -190,6 +191,41 @@ const hallucinated = X.extractGrounding({ ...validDraft, total: 999.99 }, 'Acme 
 check('a value absent from the OCR is flagged', hallucinated.some(g => g.path === 'total'), JSON.stringify(hallucinated));
 check('grounding output is capped', X.extractGrounding({ a: 'zzzz', b: 'yyyy', c: 'xxxx' }, '', { properties: { a: {}, b: {}, c: {} } }).length <= 8);
 
+console.log('\nextractOcrCandidates / extractGroundDraft');
+const labelOcr = [
+  'ACME TOOLS LLC',
+  '12 Mill Road',
+  'Invoice No.   INV-991',
+  'Invoice Date 2026-05-01',
+  'Subtotal 100.00',
+  'Tax 8.00',
+  'Total 108.00',
+  'Thank you',
+].join('\n');
+const cands = X.extractOcrCandidates(labelOcr, schema);
+const cand = f => cands.find(c => c.field === f) || {};
+eq('vendor falls back to the first non-address line', cand('vendor').value, 'ACME TOOLS LLC');
+eq('invoice number comes from its label', cand('invoice_number').value, 'INV-991');
+eq('date normalizes to ISO', cand('invoice_date').value, '2026-05-01');
+eq('subtotal comes from its label', cand('subtotal').value, 100);
+eq('tax takes the last number on the line', cand('tax').value, 8);
+eq('total comes from its label', cand('total').value, 108);
+check('subtotal is never mistaken for the total', /^Total 108/.test(cand('total').source || ''), cand('total').source);
+check('candidates keep high confidence and line evidence',
+  cand('total').confidence === 'high' && !!cand('total').source);
+check('a document with no labels yields no candidates',
+  X.extractOcrCandidates('just some words', { type: 'object', properties: { total: { type: 'number' } } }).length === 0);
+const misread = { vendor: 'Acme Tools LLC', invoice_number: 'INV-991', invoice_date: '2026-05-01',
+  subtotal: 100, tax: 8, total: 100 };
+const anchored = X.extractGroundDraft(misread, cands, schema);
+eq('a misread total is replaced by the OCR value', anchored.draft.total, 108);
+check('grounding records the before/after and its evidence',
+  anchored.applied.some(a => a.field === 'total' && a.from === 100 && a.to === 108 && a.source));
+eq('case-only vendor differences are left as the model wrote them', anchored.draft.vendor, 'Acme Tools LLC');
+eq('an empty draft is seeded from the candidates', X.extractGroundDraft(null, cands, schema).draft.total, 108);
+eq('medium-confidence candidates do not override', X.extractGroundDraft({ vendor: 'Some Vendor' },
+  [{ field: 'vendor', value: 'ACME TOOLS LLC', confidence: 'medium', source: 'x' }], schema).draft.vendor, 'Some Vendor');
+
 console.log('\nextractScore (golden fields)');
 const expected = {
   vendor: 'Acme Supply', invoice_date: '2024-01-05', total: 112.32,
@@ -211,21 +247,25 @@ eq('an empty expectation scores nothing', X.extractScore(validDraft, {}), null);
 
 console.log('\nprompts anchor to the immutable OCR');
 const ocrText = 'ACME SUPPLY\nInvoice INV-104\nSubtotal 104.00\nTax 8.32\nTotal 112.82';
-const initPrompt = X.extractInitialPrompt(JSON.stringify(schema, null, 2), ocrText);
+const initPrompt = X.extractInitialPrompt(JSON.stringify(schema, null, 2), ocrText, cands);
 check('the initial prompt carries the OCR text', initPrompt.includes(ocrText));
 check('the initial prompt carries the schema', initPrompt.includes('invoice_number'));
 check('the initial prompt forbids prose/fences', /no prose, no markdown fences/i.test(initPrompt));
+check('the initial prompt lists the OCR label candidates',
+  /OCR label candidates/.test(initPrompt) && initPrompt.includes('108'));
 const verifyPrompt = X.extractVerifyPrompt({
   schemaText: JSON.stringify(schema, null, 2), ocrText,
   draft: { ...validDraft, total: 112.82 },
   errors: [{ path: 'total', message: 'subtotal + tax = 112.32 but total = 112.82 (off by 0.5)' }],
   grounding: [{ path: 'total', value: 112.82 }],
+  candidates: cands,
   pass: 1, maxPasses: 2,
 });
 check('the verify prompt re-anchors the OCR text', verifyPrompt.includes(ocrText));
 check('the verify prompt injects the exact deterministic error',
   verifyPrompt.includes('total: subtotal + tax = 112.32 but total = 112.82 (off by 0.5)'));
 check('the verify prompt lists the advisory grounding warning', /total: 112.82/.test(verifyPrompt));
+check('the verify prompt lists the OCR label candidates', /OCR label candidates/.test(verifyPrompt));
 check('the verify prompt asks for an audit checklist', /checklist/i.test(verifyPrompt));
 check('the verify prompt states the minimum audit size', verifyPrompt.includes(`at least ${X.EXTRACT_MIN_AUDIT}`));
 check('the verify prompt asks for targeted patches with old values', /"old"/.test(verifyPrompt) && /Patch rules/.test(verifyPrompt));
