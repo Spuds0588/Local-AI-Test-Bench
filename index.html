@@ -189,11 +189,17 @@
 
     /* Stacked containers — sibling blocks that were otherwise touching */
     #viewBench, #viewSettings { display: flex; flex-direction: column; gap: 1.1rem; }
-    #toolPanel, #visionPanel, #chainPanel, #evalPanel, #scoreboardSection { display: flex; flex-direction: column; gap: 0.85rem; }
+    #toolPanel, #visionPanel, #extractPanel, #chainPanel, #evalPanel, #scoreboardSection { display: flex; flex-direction: column; gap: 0.85rem; }
 
     /* Vision input preview */
     .vision-preview { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
     .vision-preview img { max-height: 160px; max-width: 320px; border-radius: 6px; border: 1px solid var(--border); object-fit: contain; background: var(--surface2); }
+
+    /* Document-extraction harness */
+    .mcard.state-warn { border-color: var(--warn); }
+    .harness-trace { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.76rem; line-height: 1.55; }
+    .extract-schema { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; }
+    .extract-fields { display: flex; gap: 1rem; align-items: flex-end; flex-wrap: wrap; }
 
     /* Drop zones (image + file context) */
     .drop-field { position: relative; }
@@ -394,6 +400,47 @@
             Vision models run through <b>Transformers.js</b> (<code>AutoProcessor</code> +
             <code>AutoModelForImageTextToText</code>). Pick <b>Vision</b> as the mode, then choose vision models on step 2.
             The image never leaves your browser.
+          </p>
+        </div>
+
+        <div id="extractPanel" style="display:none;">
+          <div class="drop-field">
+            <label class="dropzone" id="docDrop">
+              <input type="file" id="docInput" accept="image/*" hidden>
+              <span class="dz-icon" aria-hidden="true">📄</span>
+              <span class="dz-copy">
+                <span class="dz-title">Drop a document photo or scan here, or click to browse</span>
+                <span class="dz-sub" id="docDropName">PNG · JPEG · WebP — OCR runs in a worker, on-device</span>
+              </span>
+              <span id="docPreview" class="vision-preview"></span>
+            </label>
+            <button type="button" class="dz-clear" id="docClear" hidden>✕ Clear</button>
+          </div>
+          <label>Extraction schema <span class="hint">(JSON Schema subset: type, required, properties, items, pattern, enum, minimum/maximum)</span>
+            <textarea id="extractSchema" class="extract-schema" rows="9" spellcheck="false"></textarea>
+          </label>
+          <div class="extract-fields">
+            <label>Verify passes
+              <select id="extractLoops">
+                <option value="1">1</option>
+                <option value="2" selected>2</option>
+                <option value="3">3</option>
+              </select>
+            </label>
+            <label>OCR language <input id="extractLang" type="text" value="eng" style="width:90px" title="Tesseract language code, e.g. eng or eng+deu"></label>
+            <label>Math check <input id="extractMath" type="text" value="subtotal, tax, total" style="width:230px" title="Three fields, a + b = c. Leave blank to disable."></label>
+          </div>
+          <label>Expected extraction <span class="hint">(golden JSON — optional, turns on field scoring)</span>
+            <textarea id="extractExpected" class="extract-schema" rows="4" spellcheck="false" placeholder='{"vendor":"Acme","invoice_date":"2024-01-05","total":112.82}'></textarea>
+          </label>
+          <p class="hint" style="margin:0;">
+            The harness runs an <b>OCR baseline</b> first (Tesseract.js in a worker; if it can't load, the VLM transcribes the
+            page instead), then asks the VLM for a strict JSON draft. Up to <b>N verify passes</b> follow: deterministic
+            checks run first (schema, required fields, patterns, and the math line above), then the VLM must list a
+            checklist and reply with <b>targeted patches only</b> — never a rewrite. An approval is accepted only when every
+            deterministic check passes and the audit lists at least 3 items; a repeated draft hash (A→B→A) or the pass cap
+            ends the loop as <b>needs review</b>. The immutable OCR text is re-anchored in every prompt. Each
+            selected model runs the harness once; the verify-pass count above is the loop bound.
           </p>
         </div>
 
@@ -648,8 +695,10 @@
                  blurb: 'An ordered pipeline — each step picks its own model and what it receives from earlier steps.' },
       sweep:   { icon: '📈', name: 'Context sweep',
                  blurb: 'One prompt padded to growing context sizes — watch TTFT and prefill climb as the context does.' },
+      extract: { icon: '📄', name: 'Document extraction',
+                 blurb: 'OCR baseline → VLM draft → checklist audit and targeted patches, with hard loop guardrails.' },
     };
-    const SHAPE_ORDER = ['single', 'compare', 'chain', 'sweep'];
+    const SHAPE_ORDER = ['single', 'compare', 'chain', 'sweep', 'extract'];
     const SHAPE_KEY = 'slmRunShape';
     let runShape = (() => {
       try { const v = localStorage.getItem(SHAPE_KEY); return SHAPES[v] ? v : 'compare'; }
@@ -870,6 +919,450 @@ tide tables still matter to the handful of boats that moor at the quay.
     }
     /* SWEEP_BLOCK_END */
 
+    /* ---- Document-extraction harness helpers ----------------------------
+       The loop this supports is: OCR baseline → initial VLM draft →
+       deterministic validation → VLM checklist audit + targeted patches →
+       hash/cycle guard → approve or human review. Everything in this block is
+       deliberately dependency-free (no DOM, no models) so `npm run check` and
+       `npm test` can evaluate and exercise it in Node. The runtime that talks
+       to Tesseract and the VLM lives further down, in runExtractionHarness(). */
+    /* EXTRACT_BLOCK_START */
+    const EXTRACT_MIN_AUDIT = 3;              // anti-sycophancy: fewer checklist items cannot approve
+    const EXTRACT_MAX_PATCHES = 40;           // one pass can never apply an unbounded patch list
+    const EXTRACT_MATH_TOLERANCE = 0.02;      // currency rounding headroom
+    const EXTRACT_DEFAULT_MATH = 'subtotal, tax, total';
+    const EXTRACT_AUDIT_ITEMS = ['document type', 'dates', 'names & IDs', 'line-item quantities', 'subtotal / tax / total'];
+    const EXTRACT_DEFAULT_SCHEMA = {
+      type: 'object',
+      required: ['vendor', 'invoice_number', 'invoice_date', 'subtotal', 'tax', 'total'],
+      properties: {
+        vendor: { type: 'string' },
+        invoice_number: { type: 'string' },
+        invoice_date: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+        currency: { type: 'string' },
+        subtotal: { type: 'number', minimum: 0 },
+        tax: { type: 'number', minimum: 0 },
+        total: { type: 'number', minimum: 0 },
+        line_items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['description', 'quantity', 'amount'],
+            properties: {
+              description: { type: 'string' },
+              quantity: { type: 'number', minimum: 0 },
+              amount: { type: 'number', minimum: 0 },
+            },
+          },
+        },
+      },
+    };
+
+    function extractClone(v) { return v == null ? v : JSON.parse(JSON.stringify(v)); }
+    function extractRound(n) { return Math.round(n * 100) / 100; }
+    function extractTypeName(v) { return Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v; }
+
+    /* First balanced JSON object in a reply, tolerating prose and fences. */
+    function extractParseJsonObject(text) {
+      if (typeof text !== 'string') return null;
+      const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      const source = fenced ? fenced[1] : text;
+      for (let start = source.indexOf('{'); start !== -1; start = source.indexOf('{', start + 1)) {
+        let depth = 0, quote = null, esc = false;
+        for (let i = start; i < source.length; i++) {
+          const c = source[i];
+          if (quote) {
+            if (esc) esc = false;
+            else if (c === '\\') esc = true;
+            else if (c === quote) quote = null;
+            continue;
+          }
+          if (c === '"') { quote = c; continue; }
+          if (c === '{') depth++;
+          else if (c === '}') {
+            depth--;
+            if (depth === 0) {
+              try {
+                const v = JSON.parse(source.slice(start, i + 1));
+                return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+              } catch (e) { break; }
+            }
+          }
+        }
+      }
+      return null;
+    }
+
+    /* Tiny models can get stuck opening the same nested object over and over
+       (e.g. "items":[{"items":[{"items":[{…). That reply can never become a
+       valid extraction, so the harness routes it to review instead of burning
+       every verify pass on it. Only the "same key opens a nested object 8+
+       times" shape is flagged — a long, legitimate line-item list is not. */
+    function extractLooksDegenerate(text) {
+      const flat = String(text || '').replace(/\s+/g, '');
+      if (flat.length < 200) return false;
+      const hits = {};
+      const re = /"([A-Za-z_][\w-]{0,40})":(?:\[\{|\{)/g;
+      let m;
+      while ((m = re.exec(flat))) {
+        hits[m[1]] = (hits[m[1]] || 0) + 1;
+        if (hits[m[1]] >= 8) return true;
+      }
+      return false;
+    }
+
+    /* Dotted / bracketed field paths: line_items[0].amount → [line_items,0,amount]. */
+    function extractPathParts(path) {
+      const parts = [];
+      String(path == null ? '' : path)
+        .replace(/^\$\.?/, '')
+        .replace(/\[(\d+)\]/g, '.$1')
+        .split('.')
+        .filter(p => p !== '')
+        .forEach(p => parts.push(/^\d+$/.test(p) ? Number(p) : p));
+      return parts;
+    }
+    function extractGet(obj, path) {
+      let cur = obj;
+      for (const p of extractPathParts(path)) {
+        if (cur == null) return undefined;
+        cur = cur[p];
+      }
+      return cur;
+    }
+    function extractSet(obj, path, value) {
+      const parts = extractPathParts(path);
+      if (!parts.length) return obj;
+      let cur = obj;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const p = parts[i], next = parts[i + 1];
+        if (cur[p] == null || typeof cur[p] !== 'object') cur[p] = typeof next === 'number' ? [] : {};
+        cur = cur[p];
+      }
+      cur[parts[parts.length - 1]] = extractClone(value);
+      return obj;
+    }
+
+    /* "$1,234.50" → 1234.5 ; non-numeric → null. */
+    function extractNumber(v) {
+      if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+      if (typeof v !== 'string') return null;
+      const cleaned = v.trim().replace(/^[^\d+\-.]*/, '').replace(/[,\s]/g, '').replace(/[^\d+\-.eE]/g, '');
+      if (!cleaned) return null;
+      const n = Number(cleaned);
+      return Number.isFinite(n) ? n : null;
+    }
+
+    /* Coerce draft values to the schema's declared types before validating, so
+       a model that writes "$104.80" is graded on the number, not on formatting. */
+    function extractCoerce(value, schema) {
+      const s = schema || {};
+      if (s.type === 'number' || s.type === 'integer') {
+        const n = extractNumber(value);
+        if (n == null) return value;
+        return s.type === 'integer' ? Math.round(n) : n;
+      }
+      if (s.type === 'string') {
+        if (typeof value === 'string') return value.trim();
+        if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+        return value;
+      }
+      if (s.type === 'boolean') {
+        if (typeof value === 'boolean') return value;
+        if (typeof value === 'string') {
+          const t = value.trim().toLowerCase();
+          if (['true', 'yes', 'y', '1'].includes(t)) return true;
+          if (['false', 'no', 'n', '0'].includes(t)) return false;
+        }
+        return value;
+      }
+      if (Array.isArray(value) && (s.type === 'array' || s.items)) {
+        return value.map(v => extractCoerce(v, s.items || {}));
+      }
+      if (value && typeof value === 'object' && !Array.isArray(value) && (s.type === 'object' || s.properties)) {
+        const out = { ...value };
+        Object.entries(s.properties || {}).forEach(([k, sub]) => {
+          if (out[k] !== undefined) out[k] = extractCoerce(out[k], sub);
+        });
+        return out;
+      }
+      return value;
+    }
+
+    /* The deterministic gate. Returns [{path, message}] — these exact messages
+       are injected into the next VLM pass and must all clear before APPROVED. */
+    function extractValidate(draft, schema, mathRule) {
+      const errors = [];
+      const add = (path, message) => errors.push({ path: path || '(root)', message });
+      const check = (value, s, path) => {
+        if (!s || typeof s !== 'object') return;
+        const kind = s.type || (s.properties ? 'object' : (s.items ? 'array' : null));
+        if (value === undefined || value === null || value === '') {
+          if (kind) add(path, 'is missing');
+          return;
+        }
+        if (kind === 'object') {
+          if (typeof value !== 'object' || Array.isArray(value)) { add(path, `expected an object, got ${extractTypeName(value)}`); return; }
+          (s.required || []).forEach(k => {
+            const v = value[k];
+            if (v === undefined || v === null || v === '') add(path ? `${path}.${k}` : k, 'missing required field');
+          });
+          Object.entries(s.properties || {}).forEach(([k, sub]) => {
+            if (value[k] !== undefined && value[k] !== null) check(value[k], sub, path ? `${path}.${k}` : k);
+          });
+          return;
+        }
+        if (kind === 'array') {
+          if (!Array.isArray(value)) { add(path, `expected a list, got ${extractTypeName(value)}`); return; }
+          if (typeof s.minItems === 'number' && value.length < s.minItems) add(path, `needs at least ${s.minItems} item(s)`);
+          value.forEach((item, i) => check(item, s.items || {}, `${path}[${i}]`));
+          return;
+        }
+        if (kind === 'number' || kind === 'integer') {
+          if (typeof value !== 'number' || !isFinite(value)) { add(path, `expected a number, got ${extractTypeName(value)}`); return; }
+          if (kind === 'integer' && !Number.isInteger(value)) add(path, 'expected an integer');
+          if (typeof s.minimum === 'number' && value < s.minimum) add(path, `below minimum ${s.minimum}`);
+          if (typeof s.maximum === 'number' && value > s.maximum) add(path, `above maximum ${s.maximum}`);
+          return;
+        }
+        if (kind === 'string') {
+          if (typeof value !== 'string') { add(path, `expected a string, got ${extractTypeName(value)}`); return; }
+          if (!value.trim()) { add(path, 'is empty'); return; }
+          if (s.pattern) { try { if (!new RegExp(s.pattern).test(value)) add(path, `does not match ${s.pattern}`); } catch (e) {} }
+          if (Array.isArray(s.enum) && !s.enum.includes(value)) add(path, `expected one of: ${s.enum.join(' / ')}`);
+          return;
+        }
+        if (kind === 'boolean' && typeof value !== 'boolean') add(path, `expected true/false, got ${extractTypeName(value)}`);
+      };
+      const root = schema && (schema.type || schema.properties || schema.items)
+        ? schema
+        : { type: 'object', ...(schema || {}) };
+      check(draft, root, '');
+      if (mathRule && Array.isArray(mathRule.sum) && mathRule.sum.length === 2 && mathRule.total) {
+        const values = [mathRule.sum[0], mathRule.sum[1], mathRule.total].map(p => extractGet(draft, p));
+        if (values.every(v => typeof v === 'number' && isFinite(v))) {
+          const tol = typeof mathRule.tolerance === 'number' ? mathRule.tolerance : EXTRACT_MATH_TOLERANCE;
+          const sum = values[0] + values[1];
+          if (Math.abs(sum - values[2]) > tol) {
+            add(mathRule.total,
+              `${mathRule.sum[0]} + ${mathRule.sum[1]} = ${extractRound(sum)} but ${mathRule.total} = ${extractRound(values[2])} ` +
+              `(off by ${extractRound(values[2] - sum)})`);
+          }
+        }
+      }
+      return errors;
+    }
+
+    /* Math check spec: "a, b, c" means a + b = c. Blank/invalid disables it. */
+    function extractMathRule(spec) {
+      const parts = String(spec == null ? '' : spec).split(',').map(s => s.trim()).filter(Boolean);
+      if (parts.length !== 3) return null;
+      return { sum: [parts[0], parts[1]], total: parts[2], tolerance: EXTRACT_MATH_TOLERANCE };
+    }
+
+    /* Advisory OCR grounding: flag leaf values that do not appear in the raw
+       OCR at all (usually a hallucinated digit). Never blocks approval — OCR
+       legitimately misses text — but it is shown in the trace and prompt. */
+    function extractGrounding(draft, ocrText, schema) {
+      const out = [];
+      const ocr = String(ocrText || '').toLowerCase();
+      const ocrDigits = ocr.replace(/[^0-9]/g, '');
+      const ocrCompact = ocr.replace(/[^a-z0-9]/g, '');
+      const walk = (value, s, path) => {
+        if (!s || value === undefined || value === null) return;
+        if (Array.isArray(value)) { value.forEach((v, i) => walk(v, s.items || {}, `${path}[${i}]`)); return; }
+        if (typeof value === 'object') {
+          Object.entries(s.properties || {}).forEach(([k, sub]) => walk(value[k], sub, path ? `${path}.${k}` : k));
+          return;
+        }
+        if (typeof value === 'number') {
+          const digits = String(value).replace(/[^0-9]/g, '');
+          if (digits.length >= 2 && !ocrDigits.includes(digits)) out.push({ path, value });
+        } else if (typeof value === 'string') {
+          const compact = value.toLowerCase().replace(/[^a-z0-9]/g, '');
+          if (compact.length >= 3 && !ocrCompact.includes(compact)) out.push({ path, value });
+        }
+      };
+      walk(draft, schema || {}, '');
+      return out.slice(0, 8);
+    }
+
+    /* Targeted patches only. A patch whose `old` no longer matches the draft is
+       rejected instead of applied, so a stale verifier cannot silently clobber
+       a newer correction. */
+    function extractApplyPatches(draft, patches) {
+      const out = extractClone(draft) || {};
+      const applied = [], rejected = [];
+      const list = Array.isArray(patches) ? patches : [];
+      list.forEach((p, i) => {
+        if (i >= EXTRACT_MAX_PATCHES) { rejected.push({ patch: p, reason: `patch cap (${EXTRACT_MAX_PATCHES}) reached` }); return; }
+        if (!p || typeof p !== 'object') { rejected.push({ patch: p, reason: 'not an object' }); return; }
+        const field = typeof p.field === 'string' ? p.field.trim() : '';
+        if (!field) { rejected.push({ patch: p, reason: 'missing field path' }); return; }
+        if (!('new' in p)) { rejected.push({ patch: p, reason: 'missing new value' }); return; }
+        const current = extractGet(out, field);
+        if (p.old !== undefined && p.old !== null && current !== undefined) {
+          const a = current, b = p.old;
+          const numA = extractNumber(a), numB = extractNumber(b);
+          const same = (numA != null && numB != null && Math.abs(numA - numB) < 1e-9)
+            || String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+          if (!same) { rejected.push({ patch: p, reason: `old value mismatch (current: ${JSON.stringify(current)})` }); return; }
+        }
+        extractSet(out, field, p.new);
+        applied.push({ field, old: current, new: p.new, reason: typeof p.reason === 'string' ? p.reason : '' });
+      });
+      return { draft: out, applied, rejected };
+    }
+
+    function extractCanonical(v) {
+      if (Array.isArray(v)) return '[' + v.map(extractCanonical).join(',') + ']';
+      if (v && typeof v === 'object') {
+        return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + extractCanonical(v[k])).join(',') + '}';
+      }
+      return JSON.stringify(v);
+    }
+    /* FNV-1a: a stable draft fingerprint for cycle detection (no crypto needed). */
+    function extractHash(str) {
+      let h = 0x811c9dc5;
+      for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 0x01000193);
+      }
+      return (h >>> 0).toString(16).padStart(8, '0');
+    }
+
+    /* The loop's decision table, kept pure so the guardrails are testable:
+       - APPROVED counts only with enough audit evidence AND zero errors;
+       - a repeated draft hash is a patch cycle → human review;
+       - the pass cap ends in human review, never another pass. */
+    function extractNextStep(state) {
+      const s = state || {};
+      const errors = Array.isArray(s.errors) ? s.errors : [];
+      const audit = Number(s.audit) || 0;
+      const patchCount = Number(s.patchCount) || 0;
+      const seen = Array.isArray(s.seenHashes) ? s.seenHashes : [];
+      if (s.verdict === 'APPROVED' && patchCount === 0) {
+        if (audit < EXTRACT_MIN_AUDIT) {
+          return { action: 'continue', code: 'thin-audit', reason: `approval rejected: the audit listed ${audit}/${EXTRACT_MIN_AUDIT} checklist items` };
+        }
+        if (errors.length) {
+          return { action: 'continue', code: 'failed-checks', reason: `approval rejected: ${errors.length} deterministic check(s) still fail` };
+        }
+        return { action: 'approve', code: 'approved', reason: 'audit complete and every deterministic check passes' };
+      }
+      if (seen.includes(s.hash)) {
+        return { action: 'review', code: 'cycle', reason: 'patch cycle — the draft returned to a state it already had' };
+      }
+      if (Number(s.pass) >= Number(s.maxPasses)) {
+        return { action: 'review', code: 'cap', reason: `did not converge within ${s.maxPasses} verify pass(es)` };
+      }
+      if (errors.length) {
+        return { action: 'continue', code: 'failed-checks', reason: `${errors.length} deterministic check(s) failed — errors injected into the next pass` };
+      }
+      if (patchCount) {
+        return { action: 'continue', code: 'patched', reason: `${patchCount} patch(es) applied — re-verifying` };
+      }
+      return { action: 'continue', code: 'no-change', reason: 'verifier returned neither approval nor patches' };
+    }
+
+    /* Verifier reply protocol: a checklist (anti-sycophancy) plus patches. */
+    function extractParseVerdict(text) {
+      const obj = extractParseJsonObject(text);
+      if (!obj) return { ok: false, error: 'no JSON object found in the verifier reply' };
+      const raw = String(obj.verdict != null ? obj.verdict : (obj.status != null ? obj.status : '')).trim().toUpperCase();
+      let verdict = '';
+      if (/^(APPROVED|APPROVE|PASS|OK|NO_?CHANGES?)$/.test(raw)) verdict = 'APPROVED';
+      else if (/^(PATCH|PATCHES|EDIT|EDITS|CHANGES|NEEDS?_?EDIT)$/.test(raw)) verdict = 'PATCH';
+      const checklist = Array.isArray(obj.checklist) ? obj.checklist.filter(x => x && typeof x === 'object') : [];
+      const patches = Array.isArray(obj.patches) ? obj.patches : (Array.isArray(obj.edits) ? obj.edits : []);
+      if (!verdict) {
+        if (patches.length) verdict = 'PATCH';
+        else return { ok: false, error: 'reply has no verdict (expected APPROVED or PATCH)' };
+      }
+      return { ok: true, verdict, checklist, patches, notes: typeof obj.notes === 'string' ? obj.notes : '' };
+    }
+
+    /* Golden extraction scoring: one credit per expected leaf field, so a draft
+       that gets the total right but the date wrong is visible as partial. */
+    function extractScore(actual, expected) {
+      const leaves = [];
+      (function walk(v, path) {
+        if (Array.isArray(v)) { v.forEach((x, i) => walk(x, `${path}[${i}]`)); return; }
+        if (v && typeof v === 'object') {
+          Object.keys(v).sort().forEach(k => walk(v[k], path ? `${path}.${k}` : k));
+          return;
+        }
+        leaves.push([path, v]);
+      })(expected, '');
+      if (!leaves.length) return null;
+      let matched = 0;
+      const missed = [];
+      leaves.forEach(([path, want]) => {
+        const got = extractGet(actual, path);
+        let ok;
+        if (typeof want === 'number') ok = typeof got === 'number' && Math.abs(got - want) <= 0.005;
+        else if (typeof want === 'string') ok = typeof got === 'string' && got.trim().toLowerCase() === want.trim().toLowerCase();
+        else if (typeof want === 'boolean') ok = got === want;
+        else ok = extractCanonical(got) === extractCanonical(want);
+        if (ok) matched++; else missed.push(path);
+      });
+      const score = matched / leaves.length;
+      const tier = score >= 0.999 ? 'pass' : score > 0 ? 'partial' : 'fail';
+      const cls = tier === 'pass' ? 'score-pass' : tier === 'partial' ? 'score-partial' : 'score-fail';
+      const label = tier === 'pass' ? '✅ pass' : tier === 'partial' ? '⚠️ partial' : '❌ fail';
+      return {
+        kind: 'extract', tier, score, cls, label,
+        detail: `${matched}/${leaves.length} expected field(s) match` +
+          (missed.length ? ` — missed: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''),
+      };
+    }
+
+    function extractInitialPrompt(schemaText, ocrText) {
+      return `Document OCR baseline (immutable — copy characters from this, never edit it):\n<<<OCR\n${ocrText || '(no OCR text detected)'}\nOCR>>>\n\n` +
+        `Target schema:\n${schemaText}\n\n` +
+        `Extract the document into ONE JSON object that conforms to the schema.\n` +
+        `Rules:\n` +
+        `- Copy digits, decimal points, separators, dates and IDs exactly as printed.\n` +
+        `- Use null for a field that is genuinely absent; do not guess or invent values.\n` +
+        `- Prefer the image, and use the OCR baseline to disambiguate characters.\n` +
+        `- Reply with only the JSON object — no prose, no markdown fences.`;
+    }
+
+    function extractRepairPrompt(schemaText, badReply) {
+      return `Your previous reply was not a valid JSON object.\n\n` +
+        `Previous reply:\n<<<REPLY\n${String(badReply || '').slice(0, 2000)}\nREPLY>>>\n\n` +
+        `Return the extraction again as ONE valid JSON object matching this schema. ` +
+        `No prose and no markdown fences.\n\nSchema:\n${schemaText}`;
+    }
+
+    function extractVerifyPrompt({ schemaText, ocrText, draft, errors, grounding, pass, maxPasses }) {
+      const errs = Array.isArray(errors) ? errors : [];
+      const warn = Array.isArray(grounding) ? grounding : [];
+      return `OCR baseline (immutable — do not edit this text):\n<<<OCR\n${ocrText || '(none)'}\nOCR>>>\n\n` +
+        `Target schema:\n${schemaText}\n\n` +
+        `Current draft (pass ${pass} of at most ${maxPasses}):\n${JSON.stringify(draft, null, 2)}\n\n` +
+        `Deterministic checks that FAILED (fix these first):\n` +
+        (errs.length ? errs.map(e => `- ${e.path}: ${e.message}`).join('\n') : '- none — all deterministic checks currently pass') + `\n\n` +
+        `Advisory OCR grounding warnings (the value was not found in the OCR text — OCR may simply have missed it):\n` +
+        (warn.length ? warn.map(w => `- ${w.path}: ${JSON.stringify(w.value)}`).join('\n') : '- none') + `\n\n` +
+        `Audit the extraction against the image, item by item, BEFORE deciding. Cover at least these areas: ` +
+        `${EXTRACT_AUDIT_ITEMS.join(', ')}.\n\n` +
+        `Reply with ONLY this JSON object:\n` +
+        `{\n` +
+        `  "checklist": [{"item": "totals", "finding": "..."}, ...],\n` +
+        `  "patches": [{"field": "total", "old": "104.00", "new": "104.80", "reason": "digit 8 misread as 0"}],\n` +
+        `  "verdict": "PATCH" or "APPROVED",\n` +
+        `  "notes": "..."\n` +
+        `}\n\n` +
+        `Patch rules:\n` +
+        `- Change a field only when the image shows the draft is wrong; copy the printed characters.\n` +
+        `- \`old\` must be the draft's current value. One patch per field. Never rewrite correct fields.\n` +
+        `- Do not approve while any deterministic check fails.\n` +
+        `- If nothing is wrong and the checks pass, use verdict APPROVED with an empty patches list.\n` +
+        `- List at least ${EXTRACT_MIN_AUDIT} checklist findings; an approval with a thinner audit is rejected.`;
+    }
+    /* EXTRACT_BLOCK_END */
+
     const DEFAULT_PREFS = { hidden: [], downloaded: {}, showNotReady: false, device: {},
                             sweepSizes: DEFAULT_SWEEP_SIZES.slice(), sweepTokens: DEFAULT_SWEEP_TOKENS };
     const PREFS_KEY = 'slmPrefs2';
@@ -903,7 +1396,9 @@ tide tables still matter to the handful of boats that moor at the quay.
 
     // ---- Vision state ----
     let visionImage = null;          // RawImage loaded from the selected file
+    let visionBlob = null;           // the original File/Blob (Tesseract OCR reads this)
     let visionImageName = '';
+    let visionObjectUrl = null;
     let contextFile = null;          // text file dropped/selected for context injection
 
     const VISION_TASKS = {
@@ -919,18 +1414,37 @@ tide tables still matter to the handful of boats that moor at the quay.
       return custom ? custom : VISION_TASKS[task];
     }
 
+    /* One image feeds both the vision panel and the extraction harness. The
+       preview is mirrored into both drop zones so switching run shape never
+       leaves the document looking unloaded. */
     async function loadVisionImage(file) {
-      const host = $('#visionPreview');
-      if (!file) { visionImage = null; visionImageName = ''; host.innerHTML = ''; return; }
-      const url = URL.createObjectURL(file);
-      host.innerHTML = `<img alt="selected image" src="${url}"><span class="hint">${escHTML(file.name)} · ${(file.size / 1024).toFixed(0)} KB</span>`;
+      const hosts = ['#visionPreview', '#docPreview'].map(sel => $(sel)).filter(Boolean);
+      if (visionObjectUrl) { try { URL.revokeObjectURL(visionObjectUrl); } catch (e) {} }
+      visionObjectUrl = null;
+      ['#imageClear', '#docClear'].forEach(sel => { const b = $(sel); if (b) b.hidden = !file; });
+      if (!file) {
+        visionImage = null; visionBlob = null; visionImageName = '';
+        hosts.forEach(h => { h.innerHTML = ''; });
+        setDropName($('#imageDropName'), 'PNG · JPEG · WebP · GIF', false);
+        setDropName($('#docDropName'), 'PNG · JPEG · WebP — OCR runs in a worker, on-device', false);
+        return;
+      }
+      visionBlob = file;
+      visionImageName = file.name;
+      visionObjectUrl = URL.createObjectURL(file);
+      const fileLabel = `${file.name} · ${(file.size / 1024).toFixed(0)} KB`;
+      // Both drop zones describe the same decoded image, so whichever one the
+      // document came in through, both show its name.
+      setDropName($('#imageDropName'), fileLabel, true);
+      setDropName($('#docDropName'), fileLabel, true);
+      const html = `<img alt="selected document" src="${visionObjectUrl}"><span class="hint">${escHTML(fileLabel)}</span>`;
+      hosts.forEach(h => { h.innerHTML = html; });
       try {
         const tf = await getTf();
         visionImage = await tf.RawImage.fromBlob(file);
-        visionImageName = file.name;
       } catch (e) {
         visionImage = null;
-        host.innerHTML += `<span class="hint" style="color:var(--danger)">Could not decode image: ${escHTML(e.message)}</span>`;
+        hosts.forEach(h => { h.innerHTML += `<span class="hint" style="color:var(--danger)">Could not decode image: ${escHTML(e.message)}</span>`; });
       }
     }
 
@@ -1170,7 +1684,14 @@ tide tables still matter to the handful of boats that moor at the quay.
             }
             consistent.forEach(m => grid.appendChild(modelRow(m, true, isTest)));
             if (showAll) {
-              if (consistent.length && notReady.length) grid.innerHTML += `<div class="eg-sub">— Not downloaded yet —</div>`;
+              // Append the divider as a node: `grid.innerHTML +=` would re-parse
+              // the ready rows above and strip their checkbox handlers.
+              if (consistent.length && notReady.length) {
+                const sep = document.createElement('div');
+                sep.className = 'eg-sub';
+                sep.textContent = '— Not downloaded yet —';
+                grid.appendChild(sep);
+              }
               notReady.forEach(m => grid.appendChild(modelRow(m, false, isTest)));
             }
             g.appendChild(grid);
@@ -2626,6 +3147,419 @@ tide tables still matter to the handful of boats that moor at the quay.
       return results;
     }
 
+    /* ============================================================
+     *  Document-extraction harness runtime
+     *  OCR baseline → initial draft → capped verify/edit passes. The
+     *  prompt, validation, patch and cycle logic lives in the
+     *  dependency-free EXTRACT_BLOCK above (so it is unit-tested); this
+     *  layer only talks to Tesseract and the vision adapter, and streams a
+     *  readable trace onto the card.
+     * ============================================================ */
+    const EXTRACT_SETTINGS_KEY = 'slmExtractSettings';
+    const EXTRACT_SYSTEM_INITIAL = 'You are a meticulous document-data extractor working from a document image. ' +
+      'Copy characters exactly as printed — digits, decimal points, separators, dates and IDs. ' +
+      'Never invent a value. Reply with one JSON object and nothing else.';
+    const EXTRACT_SYSTEM_AUDIT = 'You audit a structured extraction against a document image. ' +
+      'You must work through a checklist before deciding anything; approving without listing findings is a failure. ' +
+      'Change fields only through targeted patches, never by rewriting the document. ' +
+      'Reply with one JSON object and nothing else.';
+    const EXTRACT_OCR_PROMPT = 'Transcribe every piece of visible text in this document exactly as printed, ' +
+      'preserving line breaks. Output only the transcription.';
+
+    function loadExtractPrefs() {
+      const fallback = { schema: extractClone(EXTRACT_DEFAULT_SCHEMA), expected: '', loops: 2, math: EXTRACT_DEFAULT_MATH, lang: 'eng' };
+      try {
+        const raw = JSON.parse(localStorage.getItem(EXTRACT_SETTINGS_KEY) || 'null') || {};
+        return {
+          schema: raw.schema && typeof raw.schema === 'object' && !Array.isArray(raw.schema) ? raw.schema : fallback.schema,
+          expected: typeof raw.expected === 'string' ? raw.expected : '',
+          loops: [1, 2, 3].includes(Number(raw.loops)) ? Number(raw.loops) : 2,
+          math: typeof raw.math === 'string' ? raw.math : EXTRACT_DEFAULT_MATH,
+          lang: typeof raw.lang === 'string' && raw.lang.trim() ? raw.lang.trim() : 'eng',
+        };
+      } catch (e) { return fallback; }
+    }
+    let extractPrefs = loadExtractPrefs();
+    function saveExtractPrefs() {
+      try { localStorage.setItem(EXTRACT_SETTINGS_KEY, JSON.stringify(extractPrefs)); }
+      catch (e) { /* prefs are a convenience; the run still works without them */ }
+    }
+
+    /* Fill the step-1 panel from saved settings and keep it saved as it is
+       edited. The schema is persisted only once it parses, so a half-typed
+       schema can never replace the last valid one. */
+    function applyExtractPrefs() {
+      const schemaEl = $('#extractSchema');
+      if (!schemaEl) return;
+      schemaEl.value = JSON.stringify(extractPrefs.schema, null, 2);
+      $('#extractExpected').value = extractPrefs.expected;
+      $('#extractLoops').value = String(extractPrefs.loops);
+      $('#extractMath').value = extractPrefs.math;
+      $('#extractLang').value = extractPrefs.lang;
+      schemaEl.oninput = () => {
+        try { extractPrefs.schema = JSON.parse(schemaEl.value); saveExtractPrefs(); } catch (e) {}
+      };
+      $('#extractExpected').oninput = () => { extractPrefs.expected = $('#extractExpected').value; saveExtractPrefs(); };
+      $('#extractLoops').onchange = () => { extractPrefs.loops = Number($('#extractLoops').value) || 2; saveExtractPrefs(); };
+      $('#extractMath').oninput = () => { extractPrefs.math = $('#extractMath').value; saveExtractPrefs(); };
+      $('#extractLang').onchange = () => { extractPrefs.lang = $('#extractLang').value.trim() || 'eng'; saveExtractPrefs(); };
+    }
+
+    /* Read + validate exactly what a run will use. Throws with a short message
+       that step 1 and runBench can show directly. */
+    function readExtractSettings() {
+      const schemaText = $('#extractSchema').value.trim();
+      let schema;
+      try { schema = JSON.parse(schemaText); }
+      catch (e) { throw new Error('Extraction schema is not valid JSON — ' + e.message); }
+      if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+        throw new Error('Extraction schema must be a JSON object.');
+      }
+      const expectedText = $('#extractExpected').value.trim();
+      let expected = null;
+      if (expectedText) {
+        try { expected = JSON.parse(expectedText); }
+        catch (e) { throw new Error('Expected extraction is not valid JSON — ' + e.message); }
+        if (!expected || typeof expected !== 'object') throw new Error('Expected extraction must be a JSON object or array.');
+      }
+      const loops = parseInt($('#extractLoops').value, 10);
+      return {
+        schema,
+        // Compact on purpose: prompts are re-sent every pass, and a pretty
+        // schema doubles the prompt tokens a tiny VLM has to read (and tempts
+        // it to echo the schema instead of extracting the document).
+        schemaText: JSON.stringify(schema),
+        expected,
+        maxPasses: Math.min(3, Math.max(1, isFinite(loops) ? loops : 2)),
+        mathRule: extractMathRule($('#extractMath').value),
+        mathSpec: $('#extractMath').value.trim(),
+        lang: ($('#extractLang').value.trim() || 'eng'),
+      };
+    }
+
+    /* ---- Local OCR -------------------------------------------------------
+       Tesseract.js runs in a web worker and fetches its wasm + language data
+       once, then caches it. If the CDN is unavailable (offline, blocked), the
+       harness falls back to asking the VLM to transcribe the page, so an OCR
+       outage degrades the baseline instead of breaking the test. */
+    let tesseractPromise = null;
+    function getTesseract() {
+      if (typeof window !== 'undefined' && window.Tesseract) return Promise.resolve(window.Tesseract);
+      if (!tesseractPromise) {
+        tesseractPromise = new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+          s.async = true;
+          s.onload = () => window.Tesseract ? resolve(window.Tesseract) : reject(new Error('Tesseract.js loaded but exposed no API'));
+          s.onerror = () => reject(new Error('could not load Tesseract.js from the CDN'));
+          document.head.appendChild(s);
+        }).catch(err => { tesseractPromise = null; throw err; });
+      }
+      return tesseractPromise;
+    }
+
+    async function runOcrBaseline(blob, lang, card) {
+      const T = await getTesseract();
+      card.setStatus('OCR — loading Tesseract…');
+      const worker = await T.createWorker(lang || 'eng', 1, {
+        logger: m => {
+          if (m && m.status === 'recognizing text') {
+            const pct = Math.round((m.progress || 0) * 100);
+            card.progress(pct, `OCR ${pct}%`);
+          }
+        },
+      });
+      try {
+        const { data } = await worker.recognize(blob);
+        const text = String((data && data.text) || '').trim();
+        return {
+          text,
+          confidence: data && typeof data.confidence === 'number' ? data.confidence : null,
+          words: text ? text.split(/\s+/).filter(Boolean).length : 0,
+          source: 'tesseract',
+        };
+      } finally {
+        try { await worker.terminate(); } catch (e) {}
+      }
+    }
+
+    /* One model's whole harness run, returning the same result shape as
+       runModel so the summary/history/CSV keep working, plus `harness`. */
+    async function runExtractionHarness(model, card, cfg, maxTokens) {
+      const result = { modelId: model.id, label: model.label, engine: model.engine, params: model.params,
+        outputs: [], durations: [], tokens: [], stages: [], loadMs: null, status: 'ok', error: null,
+        scores: [], expectedKind: cfg.expected ? 'extract' : null, harness: null };
+      const s = card.stat;
+      const t0 = performance.now();
+      const trace = [];
+      const say = line => trace.push(line);
+      // First ~280 chars of a reply, for the trace when a reply could not be
+      // parsed. Without it a "no JSON verdict" pass is impossible to diagnose.
+      const replySnippet = t => {
+        const flat = String(t || '').replace(/\s+/g, ' ').trim();
+        return flat ? flat.slice(0, 280) + (flat.length > 280 ? '…' : '') : '(empty reply)';
+      };
+      const stages = [];
+      const passTokens = Math.min(1400, Math.max(512, maxTokens || 1200));
+      let totalTokens = 0, ocr = null, draft = null, checks = [], passes = 0, patchesTotal = 0;
+      let outcome = 'review', reason = `did not converge within ${cfg.maxPasses} verify pass(es)`;
+
+      Object.assign(s, { phase: 'loading', startedAt: performance.now(), elapsed: 0, tokens: 0, tps: 0,
+        streamed: 0, lastProgressAt: performance.now(), silentMs: 0, stalled: false, done: false,
+        error: null, watchStall: false, last: null });
+      renderCardLive(card);
+      card.setState('running', '<span class="spinner"></span> loading…');
+      log(`▶ ${model.label} — document extraction harness loading…`);
+
+      try {
+        if (!visionBlob) throw new Error('No document image — add one on step 1.');
+
+        // ---- 1. deterministic OCR baseline, before the VLM download --------
+        // Tesseract's wasm/language data (~10 MB) is much smaller than a VLM,
+        // so this is the fast first result; the model then loads underneath it.
+        s.phase = 'ocr';
+        card.setStatus('OCR — baseline…');
+        try {
+          ocr = await runOcrBaseline(visionBlob, cfg.lang, card);
+          log(`✔ ${model.label} OCR — ${ocr.text.length} chars` +
+            (ocr.confidence != null ? ` · ${ocr.confidence.toFixed(0)}% confidence` : ''), 'ok');
+        } catch (e) {
+          log(`⚠ OCR engine unavailable (${e.message}) — falling back to the vision model's transcription.`, 'warn');
+        }
+
+        s.phase = 'loading';
+        const loadStart = performance.now();
+        const adapter = await adapterVision(model, card);
+        result.loadMs = performance.now() - loadStart;
+        log(`✔ ${model.label} ready in ${fmt(result.loadMs / 1000)}s`, 'ok');
+
+        const stageOf = r => makeStage({
+          genMs: r.ms * 1000, ttftMs: r.ttftMs, promptTokens: r.promptTokens,
+          promptChars: r.promptChars, tokens: r.tokens, extra: null,
+        });
+
+        const visionCall = async (prompt, sysPrompt, label) => {
+          if (stopped) throw new Error('stopped');
+          card.startIteration(`──── ${label} ────`);
+          card.bar.style.width = '0%';
+          s.phase = label;
+          s.lastProgressAt = performance.now();
+          s.stalled = false; s.silentMs = 0;
+          s.watchStall = true;
+          const start = performance.now();
+          let ttftMs = null;
+          try {
+            const r = await adapter.generate(visionImage, prompt, sysPrompt, {
+              maxTokens: passTokens,
+              onToken: t => {
+                if (ttftMs == null) ttftMs = performance.now() - start;
+                if (stopped) throw new Error('stopped');
+                card.stream(t);
+                noteProgress(card);
+              },
+            });
+            const ms = (performance.now() - start) / 1000;
+            return { text: r.text || '', tokens: r.tokens || 0, promptTokens: r.promptTokens != null ? r.promptTokens : null,
+                     ttftMs, ms, promptChars: prompt.length + (sysPrompt ? sysPrompt.length : 0) };
+          } finally {
+            s.watchStall = false; s.stalled = false;
+          }
+        };
+
+        // If the OCR engine was unavailable, the VLM transcribes the page.
+        if (!ocr || !ocr.text) {
+          card.setStatus('OCR fallback — VLM transcription…');
+          const r = await visionCall(EXTRACT_OCR_PROMPT, '', 'OCR fallback');
+          totalTokens += r.tokens;
+          stages.push(stageOf(r));
+          ocr = { text: (r.text || '').trim(), confidence: null, words: 0, source: 'vlm-fallback' };
+        }
+        if (!ocr.text) throw new Error('No text could be read from the document (OCR and the VLM both returned nothing).');
+        ocr.words = ocr.words || ocr.text.split(/\s+/).filter(Boolean).length;
+
+        say(`── OCR BASELINE (${ocr.source}) ───────────────`);
+        say(`${ocr.text.length} chars · ${ocr.words} words` +
+          (ocr.confidence != null ? ` · ${ocr.confidence.toFixed(0)}% confidence` : ''));
+        say(ocr.text.length > 1400 ? ocr.text.slice(0, 1400) + '\n… (truncated in this trace; the full text is anchored in every prompt)' : ocr.text);
+
+        // ---- 2. initial draft (deterministic-ish baseline) ----------------
+        card.setStatus('Extracting initial draft…');
+        const init = await visionCall(extractInitialPrompt(cfg.schemaText, ocr.text), EXTRACT_SYSTEM_INITIAL, 'extract · pass 0');
+        totalTokens += init.tokens;
+        stages.push(stageOf(init));
+        say('\n── PASS 0 · INITIAL EXTRACTION ───────────────');
+        say(`${init.tokens} ~tok · ${fmt(init.ms)}s`);
+        let parsed = extractParseJsonObject(init.text);
+        if (!parsed) {
+          say('⚠ reply was not valid JSON — one repair attempt (it does not count as a verify pass)');
+          say('↳ ' + replySnippet(init.text));
+          if (extractLooksDegenerate(init.text)) {
+            say('⚠ output is degenerate (the same nested key repeats) — repair skipped, human review required');
+            outcome = 'review';
+            reason = 'the extraction reply degenerated into a repetition loop';
+          } else {
+            const repair = await visionCall(extractRepairPrompt(cfg.schemaText, init.text), EXTRACT_SYSTEM_INITIAL, 'extract · JSON repair');
+            totalTokens += repair.tokens;
+            stages.push(stageOf(repair));
+            parsed = extractParseJsonObject(repair.text);
+          }
+        }
+        if (!parsed && outcome !== 'review') throw new Error('The model did not return a valid JSON extraction object.');
+        if (parsed) {
+          draft = extractCoerce(parsed, cfg.schema);
+          checks = extractValidate(draft, cfg.schema, cfg.mathRule);
+          say(JSON.stringify(draft, null, 2));
+          if (checks.length) {
+            say('↳ raw reply: ' + replySnippet(init.text));
+            checks.forEach(e => say(`✖ ${e.path}: ${e.message}`));
+          }
+          else say('✓ all deterministic checks pass');
+          // A draft that matches none of the required top-level fields is not
+          // something the verifier can patch field-by-field; routing straight
+          // to human review is the cheaper, honest outcome.
+          const required = Array.isArray(cfg.schema.required) ? cfg.schema.required : [];
+          const present = required.filter(k => draft && draft[k] != null);
+          if (required.length >= 2 && !present.length) {
+            say(`⚠ draft has none of the ${required.length} required fields — verify passes skipped`);
+            outcome = 'review';
+            reason = 'the initial extraction matched none of the required fields';
+          }
+        }
+
+        // ---- 3. capped verify/edit/approve loop ---------------------------
+        const seen = new Set(draft == null ? [] : [extractHash(extractCanonical(draft))]);
+        for (let pass = 1; pass <= cfg.maxPasses && outcome !== 'review'; pass++) {
+          if (stopped) throw new Error('stopped');
+          passes = pass;
+          say(`\n── PASS ${pass}/${cfg.maxPasses} · CHECKLIST AUDIT + PATCHES ───────────────`);
+          const grounding = extractGrounding(draft, ocr.text, cfg.schema);
+          const vr = await visionCall(extractVerifyPrompt({
+            schemaText: cfg.schemaText, ocrText: ocr.text, draft, errors: checks, grounding,
+            pass, maxPasses: cfg.maxPasses,
+          }), EXTRACT_SYSTEM_AUDIT, `verify · pass ${pass}/${cfg.maxPasses}`);
+          totalTokens += vr.tokens;
+          stages.push(stageOf(vr));
+
+          const v = extractParseVerdict(vr.text);
+          if (!v.ok) {
+            say(`⚠ ${v.error} — no patch applied this pass`);
+            say('↳ ' + replySnippet(vr.text));
+            if (extractLooksDegenerate(vr.text)) {
+              reason = 'the verifier output degenerated into a repetition loop';
+              outcome = 'review';
+              break;
+            }
+            if (pass >= cfg.maxPasses) { reason = 'the verifier never returned a usable JSON verdict'; break; }
+            continue;
+          }
+          const { draft: patched, applied, rejected } = extractApplyPatches(draft, v.patches);
+          draft = extractCoerce(patched, cfg.schema);
+          checks = extractValidate(draft, cfg.schema, cfg.mathRule);
+          patchesTotal += applied.length;
+
+          say(`checklist: ${v.checklist.length} item(s)` +
+            (v.checklist.length ? ' — ' + v.checklist.slice(0, 3).map(x => String(x.item || x.area || '?')).join(', ') : ''));
+          if (v.checklist.length < EXTRACT_MIN_AUDIT) {
+            say(`⚠ thin audit (${v.checklist.length}/${EXTRACT_MIN_AUDIT}) — an approval on this pass will be rejected`);
+          }
+          applied.forEach(p => say(`✔ patch ${p.field}: ${JSON.stringify(p.old)} → ${JSON.stringify(p.new)}${p.reason ? '  (' + p.reason + ')' : ''}`));
+          rejected.forEach(x => say(`✖ rejected patch ${x.patch && x.patch.field ? x.patch.field : '?'} — ${x.reason}`));
+          if (!applied.length && !rejected.length && v.verdict === 'APPROVED') say('verdict: APPROVED (no patches)');
+          say(checks.length
+            ? checks.map(e => `✖ ${e.path}: ${e.message}`).join('\n')
+            : '✓ all deterministic checks pass');
+          if (grounding.length) say(`⚠ OCR grounding: ${grounding.map(g => g.path).join(', ')} not found in the OCR text (advisory)`);
+
+          const hash = extractHash(extractCanonical(draft));
+          const decision = extractNextStep({
+            verdict: v.verdict, patchCount: applied.length, errors: checks, audit: v.checklist.length,
+            hash, seenHashes: [...seen], pass, maxPasses: cfg.maxPasses,
+          });
+          seen.add(hash);
+          say(`→ ${decision.action}: ${decision.reason}`);
+          // Keep the last blocker as the review reason, so a loop that runs out
+          // of passes reports "thin audit" or "checks failing" rather than a
+          // generic non-convergence message.
+          if (decision.action === 'continue') reason = decision.reason;
+          if (decision.action === 'approve') { outcome = 'approved'; reason = decision.reason; break; }
+          if (decision.action === 'review') { outcome = 'review'; reason = decision.reason; break; }
+        }
+
+        // ---- 4. final state + trace ---------------------------------------
+        // A degenerate reply may have produced no draft at all; show that
+        // explicitly instead of inventing an empty extraction.
+        const finalJson = draft == null ? 'null' : JSON.stringify(draft, null, 2);
+        const totalSecs = (performance.now() - t0) / 1000;
+        say('\n── FINAL ───────────────');
+        say(`${outcome === 'approved' ? '✅ approved' : '⚠️ needs human review'} — ${reason}`);
+        say(`passes ${passes}/${cfg.maxPasses} · patches ${patchesTotal} · ` +
+          (draft == null ? 'no draft produced' : `${checks.length} deterministic error(s) left`));
+        say(finalJson);
+        // Freeze the trace only once the FINAL section is in it, so both the
+        // live card and saved history carry the outcome and final JSON. Saved
+        // history caps it so 200 runs cannot exhaust localStorage.
+        const traceText = trace.join('\n');
+        const storedTrace = traceText.length > 16000 ? traceText.slice(0, 16000) + '\n… (trace truncated for saved history)' : traceText;
+
+        result.outputs.push(finalJson);
+        result.durations.push(totalSecs);
+        result.tokens.push(totalTokens);
+        result.stages = stages;
+        result.status = outcome === 'approved' ? 'ok' : 'review';
+        result.error = outcome === 'approved' ? null : reason;
+        const score = cfg.expected ? extractScore(draft, cfg.expected) : null;
+        if (score) result.scores.push(score);
+        result.harness = {
+          outcome, reason, passes, patches: patchesTotal, checks,
+          ocr: { chars: ocr.text.length, confidence: ocr.confidence, words: ocr.words, source: ocr.source },
+          schemaFields: Object.keys(cfg.schema.properties || {}).length,
+          expected: cfg.expected, trace: storedTrace,
+        };
+
+        const lastStage = stages[stages.length - 1] || null;
+        s.phase = outcome;
+        s.done = true;
+        s.elapsed = totalSecs;
+        s.tokens = totalTokens;
+        s.heap = heapMB();
+        s.watchStall = false; s.stalled = false;
+        s.last = { ms: totalSecs, chars: finalJson.length, tokens: totalTokens, diff: null, prev: null, text: finalJson,
+          score, ttft: lastStage ? lastStage.ttftMs : null,
+          promptTps: lastStage ? lastStage.promptTps : null,
+          decodeTps: lastStage ? lastStage.decodeTps : null };
+        renderCardLive(card);
+        card.render(traceText);
+        card.body.classList.add('harness-trace');
+        card.setState(outcome === 'approved' ? 'done' : 'warn', outcome === 'approved'
+          ? `✅ approved · ${passes} verify pass${passes === 1 ? '' : 'es'}`
+          : `⚠️ needs review — ${escHTML(reason)}`);
+        card.metrics(`<span class="metric">⏱️ <b>${fmt(totalSecs)}s</b></span>
+          <span class="metric">~tok <b>${totalTokens}</b></span>
+          <span class="metric">OCR <b>${ocr.text.length}</b> chars${ocr.confidence != null ? ` · <b>${ocr.confidence.toFixed(0)}%</b>` : ''}</span>
+          <span class="metric">passes <b>${passes}/${cfg.maxPasses}</b></span>
+          <span class="metric">patches <b>${patchesTotal}</b></span>
+          ${draft == null ? '<span class="metric" style="color:var(--warn)">no draft</span>' :
+            (checks.length ? `<span class="metric" style="color:var(--warn)">checks failing <b>${checks.length}</b></span>` : '<span class="metric" style="color:var(--success)">checks ✓</span>')}
+          ${score ? `<span class="metric">score <b class="${score.cls}">${score.label}</b></span>` : ''}`);
+        log(`✔ ${model.label} extraction ${outcome} — ${passes}/${cfg.maxPasses} pass(es), ${patchesTotal} patch(es)` +
+          (score ? ` · ${score.label}` : ''), outcome === 'approved' ? 'ok' : 'warn');
+        return result;
+      } catch (err) {
+        result.status = err.message === 'stopped' ? 'stopped' : 'error';
+        result.error = err.message;
+        s.done = true;
+        s.error = err.message;
+        s.phase = result.status;
+        s.elapsed = (performance.now() - t0) / 1000;
+        s.watchStall = false; s.stalled = false;
+        renderCardLive(card);
+        card.setState(result.status === 'stopped' ? 'warn' : 'error',
+          result.status === 'stopped' ? '⏹ stopped' : '❌ ' + escHTML(err.message));
+        log(`✖ ${model.label} extraction — ${err.message}`, result.status === 'stopped' ? 'warn' : 'err');
+        throw err;
+      }
+    }
+
     /* Combine per-turn grades into one score for the run (mean score, pass only
        when every graded turn passed). */
     function aggregateScores(scores) {
@@ -2747,8 +3681,10 @@ tide tables still matter to the handful of boats that moor at the quay.
       if (running) return;
       const chainShape = runShape === 'chain';
       const sweepShape = runShape === 'sweep';
+      const extractShape = runShape === 'extract';
       // Validate step 1 inputs first, and resolve the pipeline if we're running one.
       let steps = null;
+      let extractCfg = null;
       try {
         if (chainShape) {
           steps = getChainSteps();
@@ -2765,6 +3701,9 @@ tide tables still matter to the handful of boats that moor at the quay.
         } else if (sweepShape) {
           if (!($('#userPrompt').value.trim())) throw new Error('Enter the prompt to sweep over context on step 1.');
           if (!(prefs.sweepSizes || []).length) throw new Error('Pick at least one context size on step 1.');
+        } else if (extractShape) {
+          if (!visionImage) throw new Error('Add a document image on step 1.');
+          extractCfg = readExtractSettings();
         } else if (currentMode() === 'vision') {
           if (!visionImage) throw new Error('Select an image on step 1 (Vision mode).');
         } else if (!($('#userPrompt').value.trim())) {
@@ -2790,7 +3729,9 @@ tide tables still matter to the handful of boats that moor at the quay.
       running = true;
       runPeakHeap = 0;
       const myGen = runGeneration;
-      const iterations = parseInt($('#iterations').value, 10) || 1;
+      // The extraction harness has its own bounded pass loop, so one run per
+      // model is one harness result; the Iterations control does not multiply it.
+      const iterations = extractShape ? 1 : (parseInt($('#iterations').value, 10) || 1);
       const maxTokens = parseInt($('#maxTokens').value, 10) || 2048;
       const retain = $('#retainHistory').checked;
       const units = chainShape ? steps.map(st => st.model) : selected;
@@ -2802,16 +3743,21 @@ tide tables still matter to the handful of boats that moor at the quay.
       const sweepTokens = sweepShape ? (prefs.sweepTokens || DEFAULT_SWEEP_TOKENS) : null;
       $('#benchStatus').textContent = chainShape
         ? `Running a ${steps.length}-step pipeline…`
-        : sweepShape
-          ? `Sweeping ${selected.length} model(s) across ${sweepSizes.length} context sizes…`
-          : `Running ${selected.length} model(s) side-by-side…`;
+        : extractShape
+          ? `Running the OCR + VLM extraction harness on ${selected.length} model(s)…`
+          : sweepShape
+            ? `Sweeping ${selected.length} model(s) across ${sweepSizes.length} context sizes…`
+            : `Running ${selected.length} model(s) side-by-side…`;
       const dev = deviceFacts();
-      log(`═ RUN START ═ shape=${runShape}${chainShape || sweepShape ? '' : ' · mode=' + currentMode()} · ` +
+      log(`═ RUN START ═ shape=${runShape}${chainShape || sweepShape || extractShape ? '' : ' · mode=' + currentMode()} · ` +
           (chainShape
             ? `pipeline=${steps.map((st, i) => `[${i + 1}] ${st.model.label} (${(CHAIN_CONTEXT[st.context] || CHAIN_CONTEXT.all).label})`).join(' → ')} · `
-            : sweepShape
-              ? `models=${selected.map(m => m.label).join(', ')} · sizes=${sweepSizes.map(sizeLabel).join(', ')} · outTokens=${sweepTokens} · `
-              : `models=${selected.map(m => m.label).join(', ')} · `) +
+            : extractShape
+              ? `models=${selected.map(m => m.label).join(', ')} · fields=${Object.keys(extractCfg.schema.properties || {}).length} · ` +
+                `verifyPasses=${extractCfg.maxPasses} · math=${extractCfg.mathRule ? extractCfg.mathRule.total : 'off'} · ocrLang=${extractCfg.lang} · `
+              : sweepShape
+                ? `models=${selected.map(m => m.label).join(', ')} · sizes=${sweepSizes.map(sizeLabel).join(', ')} · outTokens=${sweepTokens} · `
+                : `models=${selected.map(m => m.label).join(', ')} · `) +
           `iterations=${iterations} · maxTokens=${maxTokens} · retain=${retain} · ` +
           `cores=${dev.cores || '?'} · deviceRAM=${dev.ramGB ? dev.ramGB + 'GB' : '?'}`);
 
@@ -2909,6 +3855,22 @@ tide tables still matter to the handful of boats that moor at the quay.
           }
         }
         results = out.filter(v => v && v.res);
+      } else if (extractShape) {
+        // Vision models are large and the harness is already multi-pass, so run
+        // each model's harness sequentially rather than loading several at once.
+        const out = [];
+        for (const m of selected) {
+          if (stopped) break;
+          try {
+            const res = await runExtractionHarness(m, currentCards[m.id], extractCfg, maxTokens);
+            if (myGen !== runGeneration) return;
+            out.push({ model: m, res });
+          } catch (err) {
+            out.push({ model: m, res: null, err });
+            if (err.message === 'stopped') break;
+          }
+        }
+        results = out.filter(v => v && v.res);
       } else {
         const tasks = selected.map(m =>
           runModel(m, currentCards[m.id]).then(res => ({ model: m, res })).catch(err => ({ model: m, res: null, err }))
@@ -2935,7 +3897,10 @@ tide tables still matter to the handful of boats that moor at the quay.
       { const h = heapMB(); if (h != null) runPeakHeap = Math.max(runPeakHeap, h); }
 
       // Roll this run's telemetry into a compact summary for the history table.
-      const okResults = results.filter(r => r.res.status === 'ok');
+      // A harness that ends in `review` still produced a draft, timings and
+      // (when a golden was given) a score — it is completed work for the run
+      // summary, just not an approved result.
+      const okResults = results.filter(r => r.res.status === 'ok' || r.res.status === 'review');
       const totalTokens = okResults.reduce((a, r) => a + r.res.tokens.reduce((b, t) => b + (t || 0), 0), 0);
       const totalTime = okResults.reduce((a, r) => a + r.res.durations.reduce((b, d) => b + (d || 0), 0), 0);
       let pass = 0, partial = 0, fail = 0;
@@ -2954,6 +3919,7 @@ tide tables still matter to the handful of boats that moor at the quay.
       const stats = {
         iterations, totalTokens, avgTps: totalTime > 0 ? totalTokens / totalTime : 0,
         pass, partial, fail, scored: pass + partial + fail,
+        reviewed: results.filter(r => r.res.status === 'review').length,
         avgTtftMs, avgPrefillTps, avgDecodeTps,
         peakHeapMB: runPeakHeap || null,
         cores: dev.cores, ramGB: dev.ramGB,
@@ -2966,11 +3932,18 @@ tide tables still matter to the handful of boats that moor at the quay.
         sysPrompt: $('#sysPrompt').value.trim(),
         userPrompt: chainShape
           ? `${steps.length}-step pipeline · ${steps[0].prompt}`
-          : sweepShape
-            ? `context sweep ${sweepSizes.map(sizeLabel).join('/')} · ${$('#userPrompt').value.trim()}`
-            : $('#userPrompt').value.trim(),
+          : extractShape
+            ? `${selected.length} model(s) · OCR + VLM extraction harness · ` +
+              `${Object.keys(extractCfg.schema.properties || {}).length} schema fields · ${extractCfg.maxPasses} verify pass(es)`
+            : sweepShape
+              ? `context sweep ${sweepSizes.map(sizeLabel).join('/')} · ${$('#userPrompt').value.trim()}`
+              : $('#userPrompt').value.trim(),
         chain: chainShape
           ? steps.map(st => ({ modelId: st.model.id, modelLabel: st.model.label, prompt: st.prompt, context: st.context, expects: st.expects }))
+          : null,
+        extract: extractShape
+          ? { schema: extractCfg.schema, maxPasses: extractCfg.maxPasses, math: extractCfg.mathSpec,
+              expected: extractCfg.expected, lang: extractCfg.lang }
           : null,
         sweep: sweepShape ? { sizes: sweepSizes, outputTokens: sweepTokens } : null,
         toolsJson: (!chainShape && currentMode() === 'tool') ? $('#toolsJson').value : '',
@@ -2988,8 +3961,11 @@ tide tables still matter to the handful of boats that moor at the quay.
       renderSummary(entry);
       renderScoreboard();
       updateRunSummaryBar();
+      const approved = results.filter(r => r.res.harness && r.res.harness.outcome === 'approved').length;
+      const review = results.filter(r => r.res.status === 'review').length;
       $('#benchStatus').textContent = `Finished ${okResults.length}/${results.length} ` +
-        (chainShape ? 'step(s)' : sweepShape ? 'size pass(es)' : 'model(s)') + ` — ${pass}✓ ${partial}~ ${fail}✗`;
+        (chainShape ? 'step(s)' : sweepShape ? 'size pass(es)' : 'model(s)') +
+        (extractShape ? ` — ${approved} approved · ${review} need review` : ` — ${pass}✓ ${partial}~ ${fail}✗`);
       log(`═ RUN COMPLETE ═ ${okResults.length}/${results.length} ok · ${totalTokens} ~tok · ` +
           `${stats.avgTps.toFixed(1)} tok/s avg · ` +
           `TTFT ${avgTtftMs != null ? fmt(avgTtftMs / 1000) + 's' : 'n/a'} · ` +
@@ -3201,7 +4177,13 @@ tide tables still matter to the handful of boats that moor at the quay.
           <td><b>${escHTML(r.m.label)}</b></td>
           <td>${ENGINES[r.m.engine].name}</td>
           <td>${escHTML(r.m.params)}</td>
-          <td>${r.m.status === 'ok' ? '✅' : r.m.status === 'skipped' ? '⏭️ ' + escHTML(r.m.error || 'over context window') : '❌ ' + escHTML(r.m.error || r.m.status)}</td>
+          <td>${r.m.status === 'ok'
+            ? (r.m.harness ? `✅ approved · ${r.m.harness.passes} pass${r.m.harness.passes === 1 ? '' : 'es'}` : '✅')
+            : r.m.status === 'review'
+              ? '⚠️ review — ' + escHTML(r.m.error || 'needs human review')
+              : r.m.status === 'skipped'
+                ? '⏭️ ' + escHTML(r.m.error || 'over context window')
+                : '❌ ' + escHTML(r.m.error || r.m.status)}</td>
           <td>${sc ? `<span class="${sc.cls}" title="${escHTML(sc.detail || '')}">${sc.label}</span>` : '<span class="hint">–</span>'}</td>
           <td>${r === fastest ? '🏆 ' : ''}${fmt(r.dur)}</td>
           <td>${st && st.ttftMs != null ? fmt(st.ttftMs / 1000) : '<span class="hint">–</span>'}</td>
@@ -3237,9 +4219,11 @@ tide tables still matter to the handful of boats that moor at the quay.
         const cap = CAPABILITIES[e.mode];
         $('#printMode').textContent = e.shape === 'chain'
           ? `${SHAPES.chain.name} (${(e.chain || []).length} step${(e.chain || []).length === 1 ? '' : 's'})`
-          : e.shape === 'sweep'
-            ? `${SHAPES.sweep.name} (${((e.sweep || {}).sizes || []).map(sizeLabel).join(' / ')})`
-            : (cap ? cap.name : e.mode);
+          : e.shape === 'extract'
+            ? `${SHAPES.extract.name} (OCR + VLM · ${(e.extract || {}).maxPasses || '?'} verify pass(es))`
+            : e.shape === 'sweep'
+              ? `${SHAPES.sweep.name} (${((e.sweep || {}).sizes || []).map(sizeLabel).join(' / ')})`
+              : (cap ? cap.name : e.mode);
         $('#printSys').textContent = e.sysPrompt || 'None';
         $('#printUser').textContent = e.userPrompt || 'None';
         $('#printTools').textContent = e.toolsJson || 'None';
@@ -3286,9 +4270,11 @@ tide tables still matter to the handful of boats that moor at the quay.
           <td>${escHTML(batch.datetime || '')}</td>
           <td>${batch.shape === 'chain'
             ? `${SHAPES.chain.icon} chain`
-            : batch.shape === 'sweep'
-              ? `${SHAPES.sweep.icon} sweep`
-              : ((CAPABILITIES[batch.mode] ? CAPABILITIES[batch.mode].icon + ' ' : '') + escHTML(batch.mode))}</td>
+            : batch.shape === 'extract'
+              ? `${SHAPES.extract.icon} extract`
+              : batch.shape === 'sweep'
+                ? `${SHAPES.sweep.icon} sweep`
+                : ((CAPABILITIES[batch.mode] ? CAPABILITIES[batch.mode].icon + ' ' : '') + escHTML(batch.mode))}</td>
           <td>${batch.models.length}</td>
           <td>${iterations}</td>
           <td>${fmt(avgDur)}</td>
@@ -3310,8 +4296,12 @@ tide tables still matter to the handful of boats that moor at the quay.
         const card = cardUI({ id: m.modelId, label: m.label, engine: m.engine, params: m.params, note: '', size: '' });
         grid.appendChild(card.el);
         const last = m.outputs.length - 1;
-        if (m.status === 'ok' && m.outputs[last]) {
-          if (m.turns && m.turns[last]) {
+        const harnessTrace = m.harness && m.harness.trace ? m.harness.trace : null;
+        if ((m.status === 'ok' || m.status === 'review') && (m.outputs[last] || harnessTrace)) {
+          if (harnessTrace) {
+            card.render(harnessTrace);
+            card.body.classList.add('harness-trace');
+          } else if (m.turns && m.turns[last]) {
             const turns = m.turns[last];
             card.render(turns.map((t, ti) =>
               `──── turn ${ti + 1}/${turns.length} ────\n${t.text}` +
@@ -3320,8 +4310,12 @@ tide tables still matter to the handful of boats that moor at the quay.
           } else {
             card.render(m.outputs[last]);
           }
-          card.setState('done', `✅ ${batch.iterations > 1 ? batch.iterations + ' iterations · ' : ''}` +
-            `${m.turns && m.turns[last] ? m.turns[last].length + ' turns · ' : ''}${fmt(m.durations[last] || 0)}s`);
+          card.setState(m.status === 'ok' ? 'done' : 'warn', m.status === 'ok'
+            ? (m.harness
+                ? `✅ approved · ${m.harness.passes} verify pass(es) · ${fmt(m.durations[last] || 0)}s`
+                : `✅ ${batch.iterations > 1 ? batch.iterations + ' iterations · ' : ''}` +
+                  `${m.turns && m.turns[last] ? m.turns[last].length + ' turns · ' : ''}${fmt(m.durations[last] || 0)}s`)
+            : `⚠️ needs review — ${escHTML(m.error || 'see trace')}`);
           const tps = (m.tokens[last] || 0) / Math.max(m.durations[last] || 0, 0.001);
           const sc = (m.scores || [])[last];
           const bs = batch.stats || {};
@@ -3336,6 +4330,9 @@ tide tables still matter to the handful of boats that moor at the quay.
             ${bs.cores ? `<span class="metric" title="logical cores reported by the browser">cores <b>${bs.cores}</b></span>` : ''}
             ${bs.ramGB ? `<span class="metric" title="device memory reported by the browser">RAM <b>${bs.ramGB}GB</b></span>` : ''}
             ${bs.peakHeapMB ? `<span class="metric" title="peak JS heap during the run">peak heap <b>${bs.peakHeapMB.toFixed(0)}MB</b></span>` : ''}
+            ${m.harness ? `<span class="metric">passes <b>${m.harness.passes}</b></span>
+              <span class="metric">patches <b>${m.harness.patches}</b></span>` : ''}
+            ${m.harness && m.harness.ocr ? `<span class="metric">OCR <b>${m.harness.ocr.chars}</b> chars</span>` : ''}
             ${sc ? `<span class="metric">score <b class="${sc.cls}">${sc.label}</b></span>` : ''}`);
         } else {
           card.setState('error', '❌ ' + escHTML(m.error || m.status));
@@ -3352,7 +4349,7 @@ tide tables still matter to the handful of boats that moor at the quay.
       const esc = str => `"${(str || '').toString().replace(/"/g, '""')}"`;
       const latest = runHistory[0];
       const header = `Mode,${esc(latest.mode)}\nSystem Prompt,${esc(latest.sysPrompt)}\nUser Prompt,${esc(latest.userPrompt)}\nTools,${esc(latest.toolsJson)}\n\n`;
-      const cols = 'Date/Time,Model,Engine,Params,Iteration,Turn,Time (s),TTFT (s),Prompt ~tok/s,Decode ~tok/s,Prompt ~tok,~Tokens,~tok/s,Score,Score Detail,Output\n';
+      const cols = 'Date/Time,Model,Engine,Params,Iteration,Turn,Time (s),TTFT (s),Prompt ~tok/s,Decode ~tok/s,Prompt ~tok,~Tokens,~tok/s,Score,Score Detail,Harness Outcome,Verify Passes,Patches,OCR Chars,Output\n';
       const rows = runHistory.flatMap(batch =>
         batch.models.flatMap(m =>
           m.outputs.map((out, i) => {
@@ -3371,7 +4368,12 @@ tide tables still matter to the handful of boats that moor at the quay.
                stage.promptTokens != null ? Math.round(stage.promptTokens) : '',
                t.tokens || 0,
                ((t.tokens || 0) / Math.max(t.ms || 0, 0.001)).toFixed(1),
-               sc ? sc.tier : '', sc ? sc.detail : '', t.text].map(esc).join(',');
+               sc ? sc.tier : '', sc ? sc.detail : '',
+               m.harness ? m.harness.outcome : '',
+               m.harness ? m.harness.passes : '',
+               m.harness ? m.harness.patches : '',
+               m.harness && m.harness.ocr ? m.harness.ocr.chars : '',
+               t.text].map(esc).join(',');
             }).join('\n');
           })
         )
@@ -3404,9 +4406,11 @@ tide tables still matter to the handful of boats that moor at the quay.
       const mode = currentMode();
       const chainShape = runShape === 'chain';
       const sweepShape = runShape === 'sweep';
-      // A chain and a sweep both fix the task to chat, so neither shows the
-      // capability panels or the task-type picker.
-      const fixedShape = chainShape || sweepShape;
+      const extractShape = runShape === 'extract';
+      // These shapes own the whole flow: a chain and a sweep fix the task to
+      // chat, an extraction fixes it to vision, and none of them show the
+      // task-type picker or another capability's panel.
+      const fixedShape = chainShape || sweepShape || extractShape;
       // Only the panel owned by the active capability is shown; driven off the
       // registry so a new capability is a one-line addition. A chain uses its
       // own per-step editor instead of any capability panel.
@@ -3423,13 +4427,20 @@ tide tables still matter to the handful of boats that moor at the quay.
       if (chainPanel) chainPanel.style.display = chainShape ? 'flex' : 'none';
       const sweepPanel = $('#sweepPanel');
       if (sweepPanel) sweepPanel.style.display = sweepShape ? 'flex' : 'none';
-      // A chain replaces the single user prompt (and file context) with its own
-      // ordered step list; a sweep keeps it as the base prompt it pads out.
+      const extractPanel = $('#extractPanel');
+      if (extractPanel) extractPanel.style.display = extractShape ? 'flex' : 'none';
+      // The harness scores against its own golden-extraction box, so the generic
+      // keyword/tool grader would be a second, unused control.
+      const evalPanel = $('#evalPanel');
+      if (evalPanel) evalPanel.style.display = extractShape ? 'none' : '';
+      // A chain replaces the single user prompt with its step list; an
+      // extraction replaces it with a schema. A sweep keeps it as the base
+      // prompt it pads out.
       ['#userPromptBlock', '#fileDropField'].forEach(sel => {
         const el = $(sel);
-        if (el) el.style.display = chainShape ? 'none' : '';
+        if (el) el.style.display = (chainShape || extractShape) ? 'none' : '';
       });
-      // Task type only applies to single/compare runs; a pipeline or sweep runs chat turns.
+      // Task type only applies to single/compare runs; the fixed shapes own it.
       const taskBlock = $('#taskTypeBlock');
       if (taskBlock) taskBlock.style.display = fixedShape ? 'none' : '';
     }
@@ -3459,6 +4470,7 @@ tide tables still matter to the handful of boats that moor at the quay.
     function chainShapeNote() {
       if (runShape === 'chain') return 'A pipeline runs each step in order; steps can use different models. Define the steps below.';
       if (runShape === 'sweep') return 'Pick one or more models on the next step — each is run once at every context size you chose below.';
+      if (runShape === 'extract') return 'Pick one or more vision models on the next step — each runs the OCR → draft → verify harness on the same document.';
       if (runShape === 'single') return 'Pick exactly one model on the next step.';
       return 'Pick one or more models on the next step; they all get the same prompt.';
     }
@@ -3530,8 +4542,10 @@ tide tables still matter to the handful of boats that moor at the quay.
       if (!SHAPES[key] || key === runShape) return;
       runShape = key;
       try { localStorage.setItem(SHAPE_KEY, key); } catch (e) {}
-      // A pipeline and a sweep only speak chat, so force the task type back.
+      // Fixed shapes force the task type: a pipeline/sweep speaks chat, an
+      // extraction harness speaks vision (its models and its card are vision).
       if (key === 'chain' || key === 'sweep') $('#mode').value = 'chat';
+      if (key === 'extract') $('#mode').value = 'vision';
       syncModePanels();
       renderShapePicker();
       renderCapabilityPicker();
@@ -3607,6 +4621,16 @@ tide tables still matter to the handful of boats that moor at the quay.
 
     setupDropzone('#imageDrop', '#imageInput', onImageFile);
     $('#imageClear').onclick = () => { $('#imageInput').value = ''; onImageFile(null); };
+
+    // The extraction harness has its own drop zone but shares the one decoded
+    // image, so the same document feeds both the Vision panel and the harness.
+    async function onDocFile(file) {
+      setDropName($('#docDropName'),
+        file ? `${file.name} · ${(file.size / 1024).toFixed(0)} KB` : 'PNG · JPEG · WebP — OCR runs in a worker, on-device', !!file);
+      await loadVisionImage(file);
+    }
+    setupDropzone('#docDrop', '#docInput', onDocFile);
+    $('#docClear').onclick = () => { $('#docInput').value = ''; onDocFile(null); };
 
     const FILE_DEFAULT_LABEL = '.txt · .md · .csv · .json · .html · .js · .css · max ~20 KB';
     setupDropzone('#fileDrop', '#fileInput', file => {
@@ -3835,6 +4859,9 @@ tide tables still matter to the handful of boats that moor at the quay.
       };
       if (runShape === 'chain') {
         if (!getChainSteps().length) return showErr('⚠️ Add at least one chain step with a prompt before continuing.');
+      } else if (runShape === 'extract') {
+        if (!visionImage) return showErr('⚠️ Add a document image before continuing.');
+        try { readExtractSettings(); } catch (e) { return showErr('⚠️ ' + e.message); }
       } else if (!$('#userPrompt').value.trim()) {
         return showErr('⚠️ Enter a user prompt / request before continuing.');
       }
@@ -3872,6 +4899,11 @@ tide tables still matter to the handful of boats that moor at the quay.
     // defaults
     $('#toolsJson').value = JSON.stringify(DEFAULT_TOOLS, null, 2);
     $('#showNotReady').checked = !!prefs.showNotReady;
+    applyExtractPrefs();
+    // A restored fixed shape must restore the capability it fixes too, otherwise
+    // a reload with "document extraction" selected would show chat models.
+    if (runShape === 'chain' || runShape === 'sweep') $('#mode').value = 'chat';
+    if (runShape === 'extract') $('#mode').value = 'vision';
     renderShapePicker();
     syncModePanels();
     renderCapabilityPicker();

@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "check": "node tools/check-static.mjs",
-    "test": "node tools/test-scoring.mjs",
+    "test": "node tools/test-scoring.mjs && node tools/test-extraction.mjs",
     "test:vision": "node tools/test-vision.mjs",
     "test:all": "npm run check && npm test && npm run test:vision"
   },

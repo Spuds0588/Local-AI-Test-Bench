@@ -21,6 +21,7 @@ Everything runs locally: model weights download once from Hugging Face (or are v
   - **⚖️ Compare models** — the same prompt across several models, side by side.
   - **🔗 Chain of steps** — an ordered pipeline whose steps may each use a **different model**, and each chooses exactly what it receives from earlier steps (see [Chain of steps](#chain-of-steps-a-pipeline)).
   - **📈 Context sweep** — one prompt padded to growing context sizes (2K/4K/8K/16K…), so you can watch **TTFT** and **prefill** rate climb with context (see [Context sweep](#context-sweep-the-prefill-wall)).
+  - **📄 Document extraction** — an OCR → VLM draft → checklist-audited patch loop with deterministic validation gates, a hard pass cap and cycle detection (see [Document extraction harness](#document-extraction-harness-ocr--draft--verify--approve)).
 - **Task type** — the second axis: 💬 Chat, 🛠️ Tool Calling or 👁️ Vision. It decides how the prompt is graded and which controls appear. Models are organised by task type in both the model picker and Settings.
   - **💬 Chat / Instruction Following** — plain prompt → text output.
   - **🛠️ Tool Calling & Structured Output** — declare a JSON function schema and watch each model map a request to a structured call. Needle 2 and FunctionGemma use their native tool formats; the other models receive the schemas in the system prompt and are asked for strict JSON.
@@ -178,6 +179,38 @@ Each iteration replays the whole pipeline from scratch, so running it several ti
 each step is. One card per step streams that step's output, and the exact prompt a step received
 (including any attached context) is shown on the card, so injection is visible rather than implicit.
 
+
+## Document extraction harness (OCR → draft → verify → approve)
+
+The **📄 Document extraction** run shape tests the loop real document pipelines use: an OCR baseline, a VLM
+draft, then a bounded self-correction cycle that may only change fields through targeted patches.
+
+1. **OCR baseline.** Tesseract.js runs in a web worker on the dropped image and produces the immutable raw
+text plus a confidence figure. If the CDN is unavailable (offline, blocked), the VLM transcribes the page
+instead, so an OCR outage degrades the baseline rather than breaking the test.
+2. **Initial draft.** The vision model receives the image, the extraction schema and the OCR text, and must
+return one JSON object. A non-JSON reply gets exactly one repair attempt.
+3. **Deterministic gate.** Schema/type validation, required fields, patterns/enums/min-max and an optional
+money check (`subtotal, tax, total` by default, meaning `subtotal + tax = total`) run *before* the model is
+allowed to approve. Their exact error text is injected into the next prompt.
+4. **Checklist audit + targeted patches.** The verifier must list findings across document type, dates,
+names/IDs, line-item quantities and totals, then answer `APPROVED` or with patches
+(`{"field", "old", "new", "reason"}`). A patch whose `old` no longer matches the draft is rejected rather
+than applied, so a stale verifier cannot clobber a newer correction.
+5. **Guardrails.** An approval is accepted only when the audit has at least 3 items **and** every
+deterministic check passes — a rubber-stamp approval is rejected and the loop continues. The draft is hashed
+each pass: a repeated hash (A→B→A) ends the loop as **needs review**, as does exceeding the hard pass cap
+(1–3 passes, default 2). The raw OCR text is re-anchored in every prompt, so the draft cannot drift away
+from the exact characters.
+6. **Outcome.** Each model card shows the full trace — OCR, draft, per-pass checklist, applied/rejected
+patches, check results and the loop decision — plus the final JSON. Give a golden extraction to score the
+result field by field (pass/partial/fail), which makes OCR/VLM accuracy comparable across models.
+
+The schema box accepts a JSON-Schema subset (`type`, `required`, `properties`, `items`, `pattern`, `enum`,
+`minimum`, `maximum`); the math box takes three field paths and disables the check when blank. The image,
+OCR, inference, validation and patching all stay on-device; only Tesseract's wasm and language data are
+fetched once from the CDN and then cached by the browser. Extraction runs sequentially, one vision model at
+a time, because the harness is already multi-pass and the checkpoints are large.
 
 ## Context sweep (the prefill wall)
 
@@ -355,6 +388,7 @@ and crash your computer if you insist. With nothing reported, nothing is greyed 
 - Small models vary run-to-run; use Iterations > 1 and Retain History to probe consistency, and the Δ% column to measure output drift between runs.
 - **Cores** and **device RAM** come from `navigator.hardwareConcurrency` / `navigator.deviceMemory` (browser-reported, not a benchmark); **heap** comes from `performance.memory` where Chrome exposes it. They describe the tab's environment, not the model's own memory footprint. The fit checks in Settings prefer your self-reported specs over these browser figures.
 - **Model fit** is a rough size-based estimate, not a guarantee: actual memory use depends on quantisation, context length and runtime overhead, so a greyed-out model may still run and a "fits" model can still struggle.
+- **Extraction accuracy** is bounded by the OCR baseline as well as the VLM. `needs review` is a deliberate outcome, not a crash: it means the loop hit its pass cap, detected a patch cycle, or an approval was refused because the audit or a deterministic check did not clear. The OCR confidence figure is Tesseract's, not a calibrated probability.
 - Each iteration's output region is cleared before it streams, so the card always shows the current iteration rather than a growing transcript.
 
 ## Privacy
@@ -367,6 +401,7 @@ All inference happens on-device. Prompts and outputs never leave your browser ex
 index.html                The entire bench (UI + engine adapters)
 tools/check-static.mjs    Static validation of index.html (syntax, DOM, registry, Hub repos)
 tools/test-scoring.mjs    Unit tests for the evaluation scoring functions
+tools/test-extraction.mjs Unit tests for the extraction harness (schema checks, patches, loop guards)
 tools/test-vision.mjs     Smoke test: downloads + runs real VLMs on a fixture image
 tools/lib/vision-request.mjs  Shared vision prompt/processor logic (mirrors adapterVision)
 vendor/needle/            Needle 2 engine (needle.js/needle.wasm) + weights (needle2.cact)
@@ -428,11 +463,13 @@ npm run test:vision  # download + run real VLMs on a generated fixture image
   script, checks HTML tag balance, verifies every `$('#id')` reference exists in the markup, validates
   the `MODELS` registry (unique ids, known engines, required per-engine fields), and confirms every
   model repo resolves on the Hugging Face Hub. `--offline` skips the network check.
-- **`npm test`** ([tools/test-scoring.mjs](tools/test-scoring.mjs)) — extracts the real scoring
-  functions out of `index.html` and asserts on them, so the tests exercise the shipped code rather
-  than a copy. Covers keyword and tool-call grading, JSON extraction from prose/markdown, the
-  pass/partial/fail boundaries, and the `aggregateScores` helper (mean of several grades, used when a
-  run reports more than one score).
+- **`npm test`** ([tools/test-scoring.mjs](tools/test-scoring.mjs) and
+  [tools/test-extraction.mjs](tools/test-extraction.mjs)) — extracts the real scoring and harness
+  helpers out of `index.html` and asserts on them, so the tests exercise the shipped code rather than
+  a copy. The scoring tests cover keyword and tool-call grading, JSON extraction from prose/markdown,
+  the pass/partial/fail boundaries, and `aggregateScores`. The extraction tests cover schema and math
+  validation, currency coercion, targeted patch application and stale-patch rejection, the approval
+  gate, cycle detection, the pass cap, golden-field scoring and the OCR-anchored prompts.
 - **`npm run test:vision`** ([tools/test-vision.mjs](tools/test-vision.mjs)) — generates a fixture
   image (red rectangle, green triangle, blue square) with no binary checked in, then downloads real
   vision models through the shared request builder in [tools/lib/vision-request.mjs](tools/lib/vision-request.mjs)

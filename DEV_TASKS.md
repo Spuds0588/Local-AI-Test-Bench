@@ -14,6 +14,7 @@ Live at: https://spuds0588.github.io/Local-AI-Test-Bench/
 - [x] **Context-length sweep** — a fourth run shape runs one prompt padded to growing context sizes (2K–32K presets), one card per model per size, with a dedicated **Context Sweep** report, CSV/print wiring and `localStorage` persistence. Context-window guard skips (and reports) targets a model's window can't hold. `npm run check` covers the padding + guard helpers.
 - [x] **Per-stage timings** — TTFT split out from decode, with prefill (prompt ~tok/s) and decode ~tok/s surfaced on the cards, summary table, history and CSV.
 - [x] **Device-fit advisory** — self-reported cores/RAM/VRAM in Settings → This Device; models the reported hardware likely can't carry are greyed with a `⚠️ likely too heavy` note (advisory only — still selectable and runnable).
+- [x] **Document extraction harness** — fifth run shape: Tesseract OCR baseline, VLM JSON draft, deterministic validation (schema + subtotal/tax/total), checklist-audited targeted patch passes, an approval gate that refuses thin audits and failed checks, patch-cycle detection by draft hash and a 1–3 pass cap. Field-level golden scoring, full per-model trace, history/CSV wiring and `npm test` coverage of the loop helpers.
 
 ## Backlog (priority order)
 
@@ -25,22 +26,27 @@ Live at: https://spuds0588.github.io/Local-AI-Test-Bench/
 - [ ] Score the *sequence* of calls + final answer against expected traces (more meaningful than single-turn accuracy)
 - [ ] Render the step-by-step trace per model in the results card (call → result → next call)
 
-### 2. Expand model coverage
+### 2. Document extraction improvements
+- [ ] Extraction input coverage: multi-page PDFs and phone-photo perspective correction
+- [ ] Optional OCR alternatives (TrOCR / doc-specific ONNX) to compare baselines, not just VLMs
+- [ ] Show patched field bounding boxes over the source image using OCR word boxes
+
+### 3. Expand model coverage
 - [ ] Add LFM2.5-230M ONNX (`onnx-community/LFM2.5-230M-ONNX` — verify exists; fallback: 350M only)
 - [ ] Add Qwen2.5-1.5B ONNX (currently WebLLM-only) if a working onnx-community repo exists
 - [ ] Consider SmolLM2-1.7B ONNX once onnx-community publishes it (currently WebLLM-only)
 - [ ] Verify Gemma-2-2B ONNX variant feasibility
 - [ ] Find a supported browser VLM > 2B (SmolVLM-Instruct 2B / Phi-3.5-vision) and confirm a WebGPU run end-to-end
 
-### 3. Validate WebGPU path end-to-end
+### 4. Validate WebGPU path end-to-end
 - [ ] Actually run WebLLM models (Qwen3-0.6B, Gemma-3-1B, SmolLM2-1.7B) through the bench
 - [ ] Confirm WebGPU device detection chips are accurate and inference produces output
 - [ ] Check WebLLM model-library shards reconcile correctly in `reconcileCacheReadiness()`
 
-### 4. CI / tooling cleanup
+### 5. CI / tooling cleanup
 - [ ] Bump `actions/checkout`, `actions/configure-pages`, `actions/deploy-pages`, `actions/upload-artifact` to Node 24-compatible versions to clear the deprecation warnings
 
-### 5. Bench polish & verification
+### 6. Bench polish & verification
 - [ ] Add cold-run vs warm-run comparison (first load vs cached weights) to the results table
 - [ ] Track and display memory footprint (`navigator.deviceMemory`, rough WASM/WebGPU heap)
 - [ ] Verify CSV/PDF export correctness with multi-iteration + multi-model batches

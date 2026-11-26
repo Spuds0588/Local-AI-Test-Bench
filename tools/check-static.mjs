@@ -195,6 +195,43 @@ if (typeof sweepTargetFits === 'function' && typeof partitionSweepSizes === 'fun
     JSON.stringify(split));
 }
 
+// ---- 4e. Document-extraction harness ----------------------------------------
+// The OCR → draft → verify/edit → approve loop keeps its prompt, validation,
+// patch and cycle logic in a dependency-free block, so the guardrails can be
+// checked here without a browser, a GPU or a model download.
+console.log('\nDocument extraction harness');
+const exStart = html.indexOf('/* EXTRACT_BLOCK_START */');
+const exEnd = html.indexOf('/* EXTRACT_BLOCK_END */');
+check('extraction helper block is present', exStart > -1 && exEnd > exStart);
+check('extraction shape is registered', 'extract' in SHAPES);
+let EX = null;
+try {
+  const exSrc = html.slice(exStart + '/* EXTRACT_BLOCK_START */'.length, exEnd);
+  EX = new Function(`${exSrc}\nreturn { EXTRACT_DEFAULT_SCHEMA, EXTRACT_MIN_AUDIT, EXTRACT_MAX_PATCHES, EXTRACT_DEFAULT_MATH,\n  extractValidate, extractMathRule, extractApplyPatches, extractNextStep, extractCanonical, extractHash };`)();
+  check('extraction helper block evaluates', true);
+} catch (e) { check('extraction helper block evaluates', false, e.message); }
+if (EX) {
+  const schema = EX.EXTRACT_DEFAULT_SCHEMA;
+  check('default extraction schema declares required fields',
+    !!schema && schema.type === 'object' && Array.isArray(schema.required) && schema.required.length > 0,
+    JSON.stringify(schema && schema.required));
+  check('default math spec parses to three fields', !!EX.extractMathRule(EX.EXTRACT_DEFAULT_MATH));
+  check('anti-sycophancy audit minimum is at least 3', EX.EXTRACT_MIN_AUDIT >= 3, String(EX.EXTRACT_MIN_AUDIT));
+  check('patch cap is bounded', EX.EXTRACT_MAX_PATCHES > 0 && EX.EXTRACT_MAX_PATCHES <= 100, String(EX.EXTRACT_MAX_PATCHES));
+  const emptyErrors = EX.extractValidate({}, schema, EX.extractMathRule(EX.EXTRACT_DEFAULT_MATH));
+  check('an empty draft fails deterministic validation', emptyErrors.length >= schema.required.length,
+    `${emptyErrors.length} error(s)`);
+  const patchRes = EX.extractApplyPatches({ total: 104 }, [{ field: 'total', old: '104.00', new: 104.8 }]);
+  check('a targeted patch applies to the draft', patchRes.applied.length === 1 && patchRes.draft.total === 104.8,
+    JSON.stringify(patchRes));
+  const cycle = EX.extractNextStep({ verdict: 'PATCH', patchCount: 1, errors: [], audit: 3, hash: 'abc', seenHashes: ['abc'], pass: 1, maxPasses: 2 });
+  check('the loop detects a repeated draft hash as a cycle', cycle.code === 'cycle', JSON.stringify(cycle));
+  const approval = EX.extractNextStep({ verdict: 'APPROVED', patchCount: 0, errors: [], audit: EX.EXTRACT_MIN_AUDIT, hash: 'n', seenHashes: [], pass: 1, maxPasses: 2 });
+  check('a clean approval is accepted', approval.action === 'approve', JSON.stringify(approval));
+  const starved = EX.extractNextStep({ verdict: 'APPROVED', patchCount: 0, errors: [], audit: EX.EXTRACT_MIN_AUDIT - 1, hash: 'n', seenHashes: [], pass: 1, maxPasses: 2 });
+  check('an approval with a thin audit is rejected', starved.action === 'continue' && starved.code === 'thin-audit', JSON.stringify(starved));
+}
+
 // ---- 5. Hub reachability -----------------------------------------------------
 console.log('\nHugging Face repo reachability');
 if (offline) {

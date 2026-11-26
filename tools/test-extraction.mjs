@@ -1,0 +1,235 @@
+/**
+ * Tests for the document-extraction harness.
+ *
+ * Like test-scoring.mjs, this harness extracts the real helper block out of
+ * `index.html` between its markers and evaluates it, so the tests always run
+ * against the shipped code rather than a copy. The block is deliberately
+ * dependency-free (no DOM, no models), which is what makes this possible.
+ *
+ * Covered here are the guardrails that matter most:
+ *   - schema/type/pattern validation and the subtotal + tax = total check
+ *   - value coercion ("$1,234.50" → 1234.5) before validation
+ *   - targeted patch application, stale-patch rejection and the patch cap
+ *   - the approval gate (audit evidence + zero deterministic errors)
+ *   - cycle detection by draft hash and the hard pass cap
+ *   - golden-field scoring and the immutable-OCR prompt anchors
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+
+const start = html.indexOf('/* EXTRACT_BLOCK_START */');
+const end = html.indexOf('/* EXTRACT_BLOCK_END */');
+if (start === -1 || end === -1 || end < start) {
+  throw new Error('Could not find the EXTRACT_BLOCK markers in index.html');
+}
+const block = html.slice(start + '/* EXTRACT_BLOCK_START */'.length, end);
+
+const names = [
+  'EXTRACT_MIN_AUDIT', 'EXTRACT_MAX_PATCHES', 'EXTRACT_MATH_TOLERANCE', 'EXTRACT_DEFAULT_MATH',
+  'EXTRACT_AUDIT_ITEMS', 'EXTRACT_DEFAULT_SCHEMA',
+  'extractParseJsonObject', 'extractPathParts', 'extractGet', 'extractSet', 'extractNumber',
+  'extractCoerce', 'extractValidate', 'extractMathRule', 'extractGrounding', 'extractApplyPatches',
+  'extractCanonical', 'extractHash', 'extractNextStep', 'extractParseVerdict', 'extractScore',
+  'extractInitialPrompt', 'extractRepairPrompt', 'extractVerifyPrompt', 'extractLooksDegenerate',
+];
+let X;
+try {
+  X = new Function(`${block}\nreturn { ${names.join(', ')} };`)();
+} catch (e) {
+  throw new Error(`Could not evaluate the EXTRACT_BLOCK: ${e.message}`);
+}
+
+let passed = 0;
+let failed = 0;
+function check(label, cond, extra = '') {
+  if (cond) { passed++; console.log(`  ok   ${label}`); }
+  else { failed++; console.log(`  FAIL ${label}${extra ? ' — ' + extra : ''}`); }
+}
+function eq(label, got, want) { check(label, JSON.stringify(got) === JSON.stringify(want), `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); }
+
+const schema = X.EXTRACT_DEFAULT_SCHEMA;
+const math = X.extractMathRule('subtotal, tax, total');
+const validDraft = {
+  vendor: 'Acme Supply',
+  invoice_number: 'INV-104',
+  invoice_date: '2024-01-05',
+  currency: 'USD',
+  subtotal: 104.00,
+  tax: 8.32,
+  total: 112.32,
+  line_items: [{ description: 'Widget', quantity: 2, amount: 52.00 }],
+};
+const errors = d => X.extractValidate(d, schema, math);
+
+console.log('\nextractParseJsonObject');
+eq('plain object', X.extractParseJsonObject('{"a":1}').a, 1);
+
+console.log('\nextractLooksDegenerate');
+const nested = '{"items":[{"items":[{"items":[{"items":[{"items":[{"items":[{"items":[{"items":[{'.repeat(3);
+check('a key opening nested JSON 8+ times is degenerate', X.extractLooksDegenerate(nested));
+check('a normal extraction is not degenerate', !X.extractLooksDegenerate(JSON.stringify(validDraft)));
+const manyItems = JSON.stringify({ line_items: Array.from({ length: 12 }, () => ({ description: 'Widget', quantity: 1, amount: 2 })) });
+check('a long legitimate line-item list is not degenerate', !X.extractLooksDegenerate(manyItems));
+check('a short repeated blob is not degenerate', !X.extractLooksDegenerate('{"a":1}'.repeat(10)));
+eq('prose-wrapped object', X.extractParseJsonObject('Here you go: {"a":1} — done').a, 1);
+eq('fenced object', X.extractParseJsonObject('```json\n{"a":1}\n```').a, 1);
+eq('nested object parses fully', X.extractParseJsonObject('{"a":{"b":1},"c":2}').a.b, 1);
+eq('braces inside strings are ignored', X.extractParseJsonObject('{"a":"}{"}').a, '}{');
+eq('malformed JSON -> null', X.extractParseJsonObject('{"a": }'), null);
+eq('an array-wrapped object still yields the object', X.extractParseJsonObject('[{"a":1}]').a, 1);
+eq('no JSON -> null', X.extractParseJsonObject('I cannot read that.'), null);
+
+console.log('\nextractNumber / extractCoerce');
+eq('currency + thousands -> number', X.extractNumber('$1,234.50'), 1234.5);
+eq('trailing unit -> number', X.extractNumber('8.32 USD'), 8.32);
+eq('plain number stays a number', X.extractNumber(104), 104);
+eq('non-numeric -> null', X.extractNumber('not a number'), null);
+const coerced = X.extractCoerce({
+  vendor: ' Acme Supply ', invoice_number: ' INV-104 ',
+  subtotal: '$1,234.50', tax: '8.32', total: '1,242.82', invoice_date: ' 2024-01-05 ',
+  line_items: [{ description: '  Widget ', quantity: '2', amount: '52.00' }],
+}, schema);
+eq('numeric strings coerce to numbers', [coerced.subtotal, coerced.tax, coerced.total], [1234.5, 8.32, 1242.82]);
+eq('strings are trimmed', [coerced.invoice_date, coerced.line_items[0].description], ['2024-01-05', 'Widget']);
+eq('nested quantities coerce', coerced.line_items[0].quantity, 2);
+
+console.log('\nextractValidate (the deterministic gate)');
+eq('valid draft -> no errors', errors(validDraft), []);
+const missing = errors({});
+check('missing required fields are reported', missing.length === schema.required.length, JSON.stringify(missing));
+check('missing-field message names the field',
+  missing.some(e => e.path === 'vendor' && e.message === 'missing required field'), JSON.stringify(missing));
+check('wrong date format fails the pattern',
+  errors({ ...validDraft, invoice_date: '01/05/2024' }).some(e => e.path === 'invoice_date' && /does not match/.test(e.message)));
+check('negative amount fails the minimum',
+  errors({ ...validDraft, subtotal: -1 }).some(e => e.path === 'subtotal' && /below minimum/.test(e.message)));
+check('a string in a number field is a type error',
+  errors({ ...validDraft, total: '112.32' }).some(e => e.path === 'total' && /expected a number/.test(e.message)));
+check('nested array item validates',
+  errors({ ...validDraft, line_items: [{ quantity: 1, amount: 10 }] })
+    .some(e => e.path === 'line_items[0].description' && /missing required field/.test(e.message)),
+  JSON.stringify(errors({ ...validDraft, line_items: [{ quantity: 1, amount: 10 }] })));
+eq('coerced draft validates cleanly', X.extractValidate(coerced, schema, math), []);
+
+console.log('\nmath check (subtotal + tax = total)');
+check('104.00 + 8.32 = 112.32 passes', errors(validDraft).length === 0);
+const wrongTotal = errors({ ...validDraft, total: 112.82 });
+check('112.82 total fails', wrongTotal.some(e => e.path === 'total' && /off by 0\.5/.test(e.message)), JSON.stringify(wrongTotal));
+check('rounding inside tolerance passes', errors({ ...validDraft, tax: 8.32, total: 112.33 }).length === 0);
+check('a blank math spec disables the check',
+  X.extractValidate({ ...validDraft, total: 999 }, schema, null).length === 0);
+eq('math spec needs exactly three fields', X.extractMathRule('subtotal, total'), null);
+eq('math spec parses fields', X.extractMathRule('subtotal, tax, total'), { sum: ['subtotal', 'tax'], total: 'total', tolerance: X.EXTRACT_MATH_TOLERANCE });
+
+console.log('\nextractApplyPatches (targeted edits only)');
+const before = { total: 104.0, invoice_number: 'INV-104', line_items: [{ description: 'Widget', amount: 52 }] };
+let r = X.extractApplyPatches(before, [{ field: 'total', old: '104.00', new: 104.8, reason: 'digit 8 misread as 0' }]);
+eq('a matching patch applies', X.extractGet(r.draft, 'total'), 104.8);
+eq('the reason is preserved', r.applied[0].reason, 'digit 8 misread as 0');
+eq('a string patch value is coerced by the schema step',
+  X.extractCoerce(X.extractApplyPatches(before, [{ field: 'total', old: 104, new: '104.80' }]).draft, schema).total, 104.8);
+eq('the original draft is untouched', before.total, 104);
+eq('nested array paths apply', X.extractGet(X.extractApplyPatches(before, [{ field: 'line_items[0].amount', old: 52, new: 52.5 }]).draft, 'line_items[0].amount'), 52.5);
+eq('new fields can be added', X.extractGet(X.extractApplyPatches(before, [{ field: 'buyer.name', new: 'Globex' }]).draft, 'buyer.name'), 'Globex');
+r = X.extractApplyPatches(before, [{ field: 'total', old: '999.00', new: '1.00' }]);
+eq('a stale old value is rejected', r.applied.length, 0);
+check('the rejection explains the current value', /current: 104/.test(r.rejected[0].reason), r.rejected[0].reason);
+eq('the draft is unchanged after a rejection', r.draft.total, 104);
+check('a patch without a new value is rejected',
+  X.extractApplyPatches(before, [{ field: 'total', old: 104 }]).rejected[0].reason === 'missing new value');
+const many = Array.from({ length: X.EXTRACT_MAX_PATCHES + 1 }, (_, i) => ({ field: `f${i}`, new: i }));
+const capped = X.extractApplyPatches({}, many);
+eq('the patch cap is enforced', [capped.applied.length, capped.rejected.length], [X.EXTRACT_MAX_PATCHES, 1]);
+
+console.log('\ncycle detection hashing');
+eq('canonical form ignores key order',
+  X.extractCanonical({ b: 2, a: 1 }), X.extractCanonical({ a: 1, b: 2 }));
+eq('canonical form keeps array order',
+  X.extractCanonical([1, 2]) === X.extractCanonical([2, 1]), false);
+eq('the same draft hashes the same', X.extractHash(X.extractCanonical({ a: 1 })), X.extractHash(X.extractCanonical({ a: 1 })));
+eq('a changed draft hashes differently',
+  X.extractHash(X.extractCanonical({ a: 1 })) === X.extractHash(X.extractCanonical({ a: 2 })), false);
+
+console.log('\nextractNextStep (approval gate, cap, cycle)');
+const base = { verdict: 'PATCH', patchCount: 1, errors: [], audit: 3, hash: 'aaa', seenHashes: ['bbb'], pass: 1, maxPasses: 2 };
+eq('a patch at pass 1 continues', X.extractNextStep(base).action, 'continue');
+eq('a patch at the pass cap routes to review', X.extractNextStep({ ...base, pass: 2 }).action, 'review');
+eq('the cap reason names the cap', X.extractNextStep({ ...base, pass: 2 }).code, 'cap');
+eq('a repeated hash is a cycle even at the cap',
+  X.extractNextStep({ ...base, pass: 2, hash: 'bbb' }).code, 'cycle');
+const approved = { verdict: 'APPROVED', patchCount: 0, errors: [], audit: 3, hash: 'ccc', seenHashes: [], pass: 1, maxPasses: 2 };
+eq('approval with a full audit and no errors succeeds', X.extractNextStep(approved).action, 'approve');
+eq('approval with a thin audit is rejected', X.extractNextStep({ ...approved, audit: 2 }).code, 'thin-audit');
+eq('approval with a failing check is rejected',
+  X.extractNextStep({ ...approved, errors: [{ path: 'total', message: 'off by 0.5' }] }).code, 'failed-checks');
+eq('approval with patches is not an approval',
+  X.extractNextStep({ ...approved, patchCount: 1 }).action, 'continue');
+// A zero-patch approval necessarily has the same hash as the previous pass.
+// The cycle guard exists for patch loops, and must not block a clean approval.
+eq('a zero-patch approval is not mistaken for a cycle',
+  X.extractNextStep({ ...approved, hash: 'ddd', seenHashes: ['ddd'] }).action, 'approve');
+
+console.log('\nextractParseVerdict');
+let v = X.extractParseVerdict('{"checklist":[{"item":"totals"},{"item":"dates"},{"item":"ids"}],"patches":[],"verdict":"APPROVED"}');
+eq('a full verifier reply parses', [v.ok, v.verdict, v.checklist.length], [true, 'APPROVED', 3]);
+eq('lowercase verdicts normalise', X.extractParseVerdict('{"verdict":"approve","checklist":[]}').verdict, 'APPROVED');
+eq('no verdict but patches defaults to PATCH',
+  X.extractParseVerdict('{"patches":[{"field":"total","new":1}]}').verdict, 'PATCH');
+eq('a reply with no JSON fails cleanly', X.extractParseVerdict('Looks fine to me.').ok, false);
+eq('a reply with no verdict and no patches fails cleanly',
+  X.extractParseVerdict('{"checklist":[]}').ok, false);
+
+console.log('\nextractGrounding (advisory OCR anchor)');
+const grounded = X.extractGrounding(validDraft, 'Invoice INV-104 from Acme Supply, 2024-01-05, USD 104.00 8.32 112.32, Widget x2 52.00', schema);
+eq('values present in the OCR are not flagged', grounded, []);
+const hallucinated = X.extractGrounding({ ...validDraft, total: 999.99 }, 'Acme Supply 104.00 8.32 112.32', schema);
+check('a value absent from the OCR is flagged', hallucinated.some(g => g.path === 'total'), JSON.stringify(hallucinated));
+check('grounding output is capped', X.extractGrounding({ a: 'zzzz', b: 'yyyy', c: 'xxxx' }, '', { properties: { a: {}, b: {}, c: {} } }).length <= 8);
+
+console.log('\nextractScore (golden fields)');
+const expected = {
+  vendor: 'Acme Supply', invoice_date: '2024-01-05', total: 112.32,
+  line_items: [{ description: 'Widget', quantity: 2 }],
+};
+let s = X.extractScore(validDraft, expected);
+eq('every expected field matches -> pass', [s.tier, s.score], ['pass', 1]);
+eq('string comparison is case-insensitive', X.extractScore({ ...validDraft, vendor: 'acme supply' }, expected).tier, 'pass');
+eq('numbers compare within half a cent', X.extractScore({ ...validDraft, total: 112.3201 }, expected).tier, 'pass');
+s = X.extractScore({ ...validDraft, invoice_date: '01/05/2024' }, expected);
+eq('one wrong field -> partial', s.tier, 'partial');
+check('partial detail names the missed field', /invoice_date/.test(s.detail), s.detail);
+s = X.extractScore({}, expected);
+eq('nothing right -> fail', s.tier, 'fail');
+check('nested expected fields are counted',
+  /line_items\[0\]\.description/.test(X.extractScore({ ...validDraft, line_items: [] }, expected).detail),
+  X.extractScore({ ...validDraft, line_items: [] }, expected).detail);
+eq('an empty expectation scores nothing', X.extractScore(validDraft, {}), null);
+
+console.log('\nprompts anchor to the immutable OCR');
+const ocrText = 'ACME SUPPLY\nInvoice INV-104\nSubtotal 104.00\nTax 8.32\nTotal 112.82';
+const initPrompt = X.extractInitialPrompt(JSON.stringify(schema, null, 2), ocrText);
+check('the initial prompt carries the OCR text', initPrompt.includes(ocrText));
+check('the initial prompt carries the schema', initPrompt.includes('invoice_number'));
+check('the initial prompt forbids prose/fences', /no prose, no markdown fences/i.test(initPrompt));
+const verifyPrompt = X.extractVerifyPrompt({
+  schemaText: JSON.stringify(schema, null, 2), ocrText,
+  draft: { ...validDraft, total: 112.82 },
+  errors: [{ path: 'total', message: 'subtotal + tax = 112.32 but total = 112.82 (off by 0.5)' }],
+  grounding: [{ path: 'total', value: 112.82 }],
+  pass: 1, maxPasses: 2,
+});
+check('the verify prompt re-anchors the OCR text', verifyPrompt.includes(ocrText));
+check('the verify prompt injects the exact deterministic error',
+  verifyPrompt.includes('total: subtotal + tax = 112.32 but total = 112.82 (off by 0.5)'));
+check('the verify prompt lists the advisory grounding warning', /total: 112.82/.test(verifyPrompt));
+check('the verify prompt asks for an audit checklist', /checklist/i.test(verifyPrompt));
+check('the verify prompt states the minimum audit size', verifyPrompt.includes(`at least ${X.EXTRACT_MIN_AUDIT}`));
+check('the verify prompt asks for targeted patches with old values', /"old"/.test(verifyPrompt) && /Patch rules/.test(verifyPrompt));
+check('the repair prompt echoes the bad reply', X.extractRepairPrompt('{}', 'not json').includes('not json'));
+
+console.log(`\n${passed} passed, ${failed} failed\n`);
+process.exit(failed ? 1 : 0);

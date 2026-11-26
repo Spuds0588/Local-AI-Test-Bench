@@ -25,7 +25,12 @@ a static GitHub Pages site can serve them directly.
 | [diff](https://github.com/kpdecker/jsdiff) | Word-level output diffing | BSD-3-Clause |
 | [Transformers.js](https://github.com/huggingface/transformers.js) (`@huggingface/transformers`) | ONNX inference (WASM/WebGPU) | Apache-2.0 |
 | [WebLLM](https://github.com/mlc-ai/web-llm) (`@mlc-ai/web-llm`) | MLC WebGPU inference | Apache-2.0 |
+| [Tesseract.js](https://github.com/naptha/tesseract.js) | Local OCR baseline for the document-extraction harness (loaded on demand) | Apache-2.0 |
 | [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (via Transformers.js) | Inference backend | MIT |
+
+Tesseract.js also downloads its WebAssembly core and the selected language
+traineddata (for example `eng`) from a CDN the first time the extraction harness
+runs. The browser caches both; neither is redistributed in this repository.
 
 ## Model weights (downloaded at runtime from Hugging Face)
 
