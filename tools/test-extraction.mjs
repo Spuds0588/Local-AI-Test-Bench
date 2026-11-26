@@ -34,6 +34,9 @@ const names = [
   'extractParseJsonObject', 'extractPathParts', 'extractGet', 'extractSet', 'extractNumber',
   'extractCoerce', 'extractValidate', 'extractMathRule', 'extractGrounding', 'extractApplyPatches',
   'extractOcrCandidates', 'extractGroundDraft', 'extractCandidateText',
+  'extractMoneyValue', 'extractMoneyTokens', 'extractLastMoney', 'extractIsoDate',
+  'extractAmountTriple', 'extractIdFromLine', 'extractCurrency', 'extractHeaderLine',
+  'extractEvidenceVerdict', 'extractOutputTemplate',
   'extractCanonical', 'extractHash', 'extractNextStep', 'extractParseVerdict', 'extractScore',
   'extractInitialPrompt', 'extractRepairPrompt', 'extractVerifyPrompt', 'extractLooksDegenerate',
 ];
@@ -68,6 +71,17 @@ const errors = d => X.extractValidate(d, schema, math);
 
 console.log('\nextractParseJsonObject');
 eq('plain object', X.extractParseJsonObject('{"a":1}').a, 1);
+
+console.log('\nextractCoerce (containers keep their shape)');
+const arrayField = schema.properties.line_items;
+check('a schema fragment is dropped instead of becoming a line-item list',
+  X.extractCoerce({ type: ['array'], items: { properties: {} } }, arrayField) === undefined);
+const coercedItems = X.extractCoerce([{ description: 'Widget', amount: '$2.00' }], arrayField);
+check('a valid line-item array is still coerced',
+  Array.isArray(coercedItems) && coercedItems[0].amount === 2, JSON.stringify(coercedItems));
+const dropped = X.extractCoerce({ vendor: 'Acme', line_items: { type: ['array'] } }, schema);
+eq('a bad optional container does not survive at the root', dropped.line_items, undefined);
+eq('valid root fields are kept', dropped.vendor, 'Acme');
 
 console.log('\nextractLooksDegenerate');
 const nested = '{"items":[{"items":[{"items":[{"items":[{"items":[{"items":[{"items":[{"items":[{'.repeat(3);
@@ -226,6 +240,68 @@ eq('an empty draft is seeded from the candidates', X.extractGroundDraft(null, ca
 eq('medium-confidence candidates do not override', X.extractGroundDraft({ vendor: 'Some Vendor' },
   [{ field: 'vendor', value: 'ACME TOOLS LLC', confidence: 'medium', source: 'x' }], schema).draft.vendor, 'Some Vendor');
 
+console.log('\nextractMoneyValue / extractMoneyTokens (separators, signs)');
+eq('US thousands and cents', X.extractMoneyValue('$1,234.56'), 1234.56);
+eq('EU thousands and decimal comma', X.extractMoneyValue('1.234,56 EUR'), 1234.56);
+eq('parentheses mean negative', X.extractMoneyValue('($129.60)'), -129.6);
+eq('a leading minus with a symbol', X.extractMoneyValue('-$129.60'), -129.6);
+eq('zero is a real value', X.extractMoneyValue('GBP 0.00'), 0);
+eq('a percentage is not an amount', X.extractMoneyTokens('Tax 8.5% 2.95').map(t => t.value), [2.95]);
+eq('ids and dates are not amounts', X.extractMoneyTokens('INV-2048 2026-03-14 #4471'), []);
+
+console.log('\nextractIsoDate (formats)');
+eq('month abbreviation', X.extractIsoDate('Mar 14, 2026'), '2026-03-14');
+eq('day-month-name-year', X.extractIsoDate('14-Mar-2026'), '2026-03-14');
+eq('EU dot order is day-first', X.extractIsoDate('14.03.2026'), '2026-03-14');
+eq('month-first slash', X.extractIsoDate('03/14/2026'), '2026-03-14');
+eq('day-first slash when unambiguous', X.extractIsoDate('14/03/2026'), '2026-03-14');
+eq('an ambiguous slash date is not guessed', X.extractIsoDate('03/04/2026'), null);
+eq('a date without separators', X.extractIsoDate('20260314'), '2026-03-14');
+
+console.log('\nlabel-free candidates (value shapes)');
+const bare = ['BLUEBIRD BAKERY', '3 Orchard Lane, Salem OR 97301', '#4471', 'Mar 14, 2026',
+  'Sourdough loaf 6.50', 'Morning buns 12.00', '18.50', '1.60', '$20.10'].join('\n');
+const bareC = X.extractOcrCandidates(bare, schema);
+const bc = f => bareC.find(c => c.field === f) || {};
+eq('a bare receipt finds its vendor from the header', bc('vendor').value, 'BLUEBIRD BAKERY');
+eq('a bare receipt finds its id', bc('invoice_number').value, '#4471');
+eq('a bare receipt finds its date', bc('invoice_date').value, '2026-03-14');
+eq('a bare receipt grounds its subtotal', bc('subtotal').value, 18.5);
+eq('a bare receipt grounds its tax', bc('tax').value, 1.6);
+eq('a bare receipt grounds its total', bc('total').value, 20.1);
+const euroBare = ['OSTERBRO CAFE', 'Norrebrogade 44, 2200 Kobenhavn', 'B-88213', '2026-05-02',
+  'Kaffe og kage 1.234,56', '1.234,56', '98,76', '1.333,32 EUR'].join('\n');
+const eb = f => (X.extractOcrCandidates(euroBare, schema).find(c => c.field === f) || {});
+eq('bare EU decimals ground to the same numbers',
+  [eb('subtotal').value, eb('tax').value, eb('total').value], [1234.56, 98.76, 1333.32]);
+const euLabelled = ['MUELLER & SOEHNE GMBH', 'Rechnungs-Nr. RE-2026-0042', 'Rechnungsdatum 14.03.2026',
+  'Zwischensumme 1.234,56', 'MwSt 19% 234,56', 'Gesamtbetrag 1.469,12 EUR'].join('\n');
+const euC = X.extractOcrCandidates(euLabelled, schema);
+const euc = f => euC.find(c => c.field === f) || {};
+eq('EU labels and decimal commas are read', euc('subtotal').value, 1234.56);
+eq('a tax label takes the amount, not the rate', euc('tax').value, 234.56);
+eq('a German total label is recognized', euc('total').value, 1469.12);
+eq('a German date label is recognized', euc('invoice_date').value, '2026-03-14');
+
+console.log('\nextractEvidenceVerdict (deterministic approval)');
+const ev = X.extractEvidenceVerdict({ draft: validDraft, schema, checks: [], candidates: cands,
+  grounding: [], ocrConfidence: 93 });
+eq('a complete grounded extraction verifies', ev.ok, true);
+eq('a verified verdict is recorded with its evidence', ev.code, 'verified');
+eq('the checklist covers the five evidence classes', ev.checklist.length, 5);
+eq('a missing required field blocks approval', X.extractEvidenceVerdict({ draft: { ...validDraft, total: null },
+  schema, checks: [], candidates: cands, grounding: [], ocrConfidence: 93 }).code, 'missing-fields');
+eq('a failing math check blocks approval', X.extractEvidenceVerdict({ draft: validDraft,
+  schema, checks: [{ path: 'total' }], candidates: cands, grounding: [], ocrConfidence: 93 }).code, 'failed-checks');
+eq('a value absent from the OCR blocks approval', X.extractEvidenceVerdict({ draft: validDraft,
+  schema, checks: [], candidates: cands, grounding: [{ path: 'total' }], ocrConfidence: 93 }).code, 'insufficient-evidence');
+eq('low OCR confidence blocks approval', X.extractEvidenceVerdict({ draft: validDraft,
+  schema, checks: [], candidates: cands, grounding: [], ocrConfidence: 20 }).ok, false);
+eq('grounding coverage below 80% blocks approval', X.extractEvidenceVerdict({ draft: validDraft,
+  schema, checks: [], candidates: [{ field: 'total', confidence: 'high' }], grounding: [], ocrConfidence: 93 }).ok, false);
+eq('an empty draft never verifies', X.extractEvidenceVerdict({ draft: null, schema, checks: [], candidates: [],
+  grounding: [], ocrConfidence: 93 }).code, 'no-draft');
+
 console.log('\nextractScore (golden fields)');
 const expected = {
   vendor: 'Acme Supply', invoice_date: '2024-01-05', total: 112.32,
@@ -253,6 +329,10 @@ check('the initial prompt carries the schema', initPrompt.includes('invoice_numb
 check('the initial prompt forbids prose/fences', /no prose, no markdown fences/i.test(initPrompt));
 check('the initial prompt lists the OCR label candidates',
   /OCR label candidates/.test(initPrompt) && initPrompt.includes('108'));
+check('the initial prompt carries a fill-in output template',
+  initPrompt.includes('"vendor"') && initPrompt.includes('YYYY-MM-DD'));
+eq('the output template has one key per required field',
+  Object.keys(JSON.parse(X.extractOutputTemplate(schema))), schema.required);
 const verifyPrompt = X.extractVerifyPrompt({
   schemaText: JSON.stringify(schema, null, 2), ocrText,
   draft: { ...validDraft, total: 112.82 },

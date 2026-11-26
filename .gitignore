@@ -1,8 +1,10 @@
 # Freebuff agent working directory
 .freebuff/
 
-# Tooling dependencies (npm install recreates these)
+# Tooling dependencies (npm install / pip install recreate these)
 node_modules/
+.venv/
+__pycache__/
 
 # Generated test artifacts (fixture images, model output dumps)
 tools/out/

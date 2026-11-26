@@ -1,0 +1,224 @@
+{
+  "documents": [
+    {
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-03-14",
+        "invoice_number": "INV-2048",
+        "subtotal": 1248.0,
+        "tax": 99.84,
+        "total": 1347.84,
+        "vendor": "Harbor View Hardware"
+      },
+      "file": "01-hardware-labeled.png",
+      "id": "01-hardware-labeled",
+      "label_free": false,
+      "note": "US invoice, thousands separator, line-item table, $ totals"
+    },
+    {
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-03-14",
+        "invoice_number": "R-77120",
+        "subtotal": 34.75,
+        "tax": 2.95,
+        "total": 37.7,
+        "vendor": "North Pier Coffee"
+      },
+      "file": "02-cafe-labeled.png",
+      "id": "02-cafe-labeled",
+      "label_free": false,
+      "note": "receipt, abbreviated month in the date, USD"
+    },
+    {
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-01-17",
+        "invoice_number": "MDC-2026-0117",
+        "subtotal": 3890.0,
+        "tax": 0.0,
+        "total": 3890.0,
+        "vendor": "Meridian Data Consulting LLC"
+      },
+      "file": "03-consulting-labeled.png",
+      "id": "03-consulting-labeled",
+      "label_free": false,
+      "note": "services invoice, line-item table, zero tax, USD"
+    },
+    {
+      "degraded": false,
+      "expected": {
+        "currency": "EUR",
+        "invoice_date": "2026-03-14",
+        "invoice_number": "RE-2026-0042",
+        "subtotal": 1234.56,
+        "tax": 234.56,
+        "total": 1469.12,
+        "vendor": "Mueller & Soehne GmbH"
+      },
+      "file": "04-eu-labeled.png",
+      "id": "04-eu-labeled",
+      "label_free": false,
+      "note": "German invoice, dotted date, EU decimal comma, EUR"
+    },
+    {
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-03-14",
+        "invoice_number": "CN-9921",
+        "subtotal": -120.0,
+        "tax": -9.6,
+        "total": -129.6,
+        "vendor": "Northwind Supply"
+      },
+      "file": "05-credit-note-labeled.png",
+      "id": "05-credit-note-labeled",
+      "label_free": false,
+      "note": "credit note with negative amounts printed in parentheses"
+    },
+    {
+      "degraded": false,
+      "expected": {
+        "currency": "GBP",
+        "invoice_date": "2026-03-14",
+        "invoice_number": "B-4471",
+        "subtotal": 86.4,
+        "tax": 6.91,
+        "total": 93.31,
+        "vendor": "Copper Kettle Bistro"
+      },
+      "file": "06-bistro-labeled.png",
+      "id": "06-bistro-labeled",
+      "label_free": false,
+      "note": "GBP bistro bill, dash-separated date, currency symbol"
+    },
+    {
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-03-14",
+        "invoice_number": "#4471",
+        "subtotal": 18.5,
+        "tax": 1.6,
+        "total": 20.1,
+        "vendor": "Bluebird Bakery"
+      },
+      "file": "07-bare-receipt.png",
+      "id": "07-bare-receipt",
+      "label_free": true,
+      "note": "LABEL-FREE: header, id, abbreviated date and three bare amounts"
+    },
+    {
+      "degraded": false,
+      "expected": {
+        "currency": "EUR",
+        "invoice_date": "2026-05-02",
+        "invoice_number": "B-88213",
+        "subtotal": 1234.56,
+        "tax": 98.76,
+        "total": 1333.32,
+        "vendor": "Osterbro Cafe"
+      },
+      "file": "08-bare-eu.png",
+      "id": "08-bare-eu",
+      "label_free": true,
+      "note": "LABEL-FREE EU receipt: comma decimals, EUR, id and date"
+    },
+    {
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-03-14",
+        "invoice_number": "CN-9922",
+        "subtotal": -120.0,
+        "tax": -9.6,
+        "total": -129.6,
+        "vendor": "Northwind Supply"
+      },
+      "file": "09-bare-credit.png",
+      "id": "09-bare-credit",
+      "label_free": true,
+      "note": "LABEL-FREE credit: negative totals, no words around the values"
+    },
+    {
+      "degraded": true,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-02-28",
+        "invoice_number": "INV-7741",
+        "subtotal": 742.0,
+        "tax": 59.36,
+        "total": 801.36,
+        "vendor": "Ridgeline Plumbing"
+      },
+      "file": "10-degraded-scan.png",
+      "id": "10-degraded-scan",
+      "label_free": false,
+      "note": "DEGRADED: 1.2 deg skew, low contrast and speckle noise"
+    }
+  ],
+  "generatedBy": "tools/gen-extraction-corpus.py",
+  "name": "extraction-accuracy-v1",
+  "schema": {
+    "properties": {
+      "currency": {
+        "type": "string"
+      },
+      "invoice_date": {
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "type": "string"
+      },
+      "invoice_number": {
+        "type": "string"
+      },
+      "line_items": {
+        "items": {
+          "properties": {
+            "amount": {
+              "type": "number"
+            },
+            "description": {
+              "type": "string"
+            },
+            "quantity": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "description",
+            "quantity",
+            "amount"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "subtotal": {
+        "type": "number"
+      },
+      "tax": {
+        "type": "number"
+      },
+      "total": {
+        "type": "number"
+      },
+      "vendor": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "vendor",
+      "invoice_number",
+      "invoice_date",
+      "subtotal",
+      "tax",
+      "total"
+    ],
+    "type": "object"
+  },
+  "version": 1
+}

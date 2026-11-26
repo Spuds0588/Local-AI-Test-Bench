@@ -207,7 +207,7 @@ check('extraction shape is registered', 'extract' in SHAPES);
 let EX = null;
 try {
   const exSrc = html.slice(exStart + '/* EXTRACT_BLOCK_START */'.length, exEnd);
-  EX = new Function(`${exSrc}\nreturn { EXTRACT_DEFAULT_SCHEMA, EXTRACT_MIN_AUDIT, EXTRACT_MAX_PATCHES, EXTRACT_DEFAULT_MATH,\n  extractValidate, extractMathRule, extractApplyPatches, extractNextStep, extractCanonical, extractHash,\n  extractOcrCandidates, extractGroundDraft };`)();
+  EX = new Function(`${exSrc}\nreturn { EXTRACT_DEFAULT_SCHEMA, EXTRACT_MIN_AUDIT, EXTRACT_MAX_PATCHES, EXTRACT_DEFAULT_MATH,\n  extractValidate, extractMathRule, extractApplyPatches, extractNextStep, extractCanonical, extractHash,\n  extractOcrCandidates, extractGroundDraft, extractEvidenceVerdict, extractOutputTemplate,\n  extractMoneyValue, extractIsoDate };`)();
   check('extraction helper block evaluates', true);
 } catch (e) { check('extraction helper block evaluates', false, e.message); }
 if (EX) {
@@ -241,6 +241,42 @@ if (EX) {
   check('grounding replaces a misread total with the OCR value',
     anchored.draft.total === 108 &&
     anchored.applied.some(a => a.field === 'total' && a.from === 100), JSON.stringify(anchored));
+  const bareText = 'BLUEBIRD BAKERY\n3 Orchard Lane, Salem OR 97301\n#4471\nMar 14, 2026\n' +
+    'Sourdough loaf 6.50\nMorning buns 12.00\n18.50\n1.60\n$20.10';
+  const bareCands = EX.extractOcrCandidates(bareText, schema);
+  check('a label-free document grounds every required field',
+    schema.required.every(f => bareCands.some(c => c.field === f && c.confidence === 'high')),
+    JSON.stringify(bareCands));
+  check('EU separators, signs and month names normalize',
+    EX.extractMoneyValue('1.234,56 EUR') === 1234.56 &&
+    EX.extractMoneyValue('($129.60)') === -129.6 &&
+    EX.extractIsoDate('Mar 14, 2026') === '2026-03-14' &&
+    EX.extractIsoDate('14.03.2026') === '2026-03-14', 'separators/dates');
+  const evidenceDraft = { vendor: 'ACME', invoice_number: 'INV-1', invoice_date: '2026-01-01',
+    subtotal: 100, tax: 8, total: 108 };
+  const evidenceCands = schema.required.map(f => ({ field: f, value: evidenceDraft[f], confidence: 'high', source: 'x' }));
+  const evidence = EX.extractEvidenceVerdict({ draft: evidenceDraft, schema, checks: [], candidates: evidenceCands,
+    grounding: [], ocrConfidence: 90 });
+  check('a complete anchored extraction verifies without the model',
+    evidence.ok && evidence.code === 'verified', JSON.stringify(evidence));
+  const template = JSON.parse(EX.extractOutputTemplate(schema));
+  check('the prompt template names every required field', schema.required.every(k => k in template), JSON.stringify(template));
+  const manifestPath = path.join(root, 'fixtures/corpus/manifest.json');
+  check('the extraction corpus manifest is committed', fs.existsSync(manifestPath));
+  if (fs.existsSync(manifestPath)) {
+    const man = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    check('the corpus has at least 10 documents', man.documents.length >= 10, String(man.documents.length));
+    check('the corpus has at least 3 label-free documents',
+      man.documents.filter(d => d.label_free).length >= 3, String(man.documents.filter(d => d.label_free).length));
+    check('the corpus includes a degraded scan', man.documents.some(d => d.degraded));
+    check('every corpus image is present',
+      man.documents.every(d => fs.existsSync(path.join(root, 'fixtures/corpus', d.file))));
+    check('every corpus document has an expected extraction',
+      man.documents.every(d => d.expected && typeof d.expected === 'object'));
+  }
+  check('the corpus generator is committed', fs.existsSync(path.join(root, 'tools/gen-extraction-corpus.py')));
+  check('the corpus runner is wired into the bench',
+    /Run 10-document corpus/.test(html) && /window\.__lastCorpus/.test(html));
 }
 
 // ---- 5. Hub reachability -----------------------------------------------------

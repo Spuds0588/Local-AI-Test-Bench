@@ -191,33 +191,66 @@ instead, so an OCR outage degrades the baseline rather than breaking the test.
 2. **Initial draft.** The vision model receives the image, the extraction schema, the OCR text and the
    deterministic label candidates below, and must return one JSON object. A non-JSON reply gets exactly
    one repair attempt.
-3. **OCR anchoring.** Before validation, printed label/value pairs are read straight out of the OCR text
-   (`Invoice No.`, `Invoice Date`, `Subtotal`, `Tax`, `Total`, and the first non-address line as the
-   vendor). A high-confidence match overwrites the draft, so a tiny VLM cannot invent a value or lose a
-   decimal point that Tesseract actually saw; the trace records every override with its source line.
-   Fields with no printed label remain the model's job, and the trace reports the model's own score
-   **before** anchoring, so model differences stay visible rather than being hidden by the OCR layer.
+3. **OCR anchoring + value-shape grounding.** Before validation, fields are read straight out of the
+   OCR text in two tiers. Printed labels cover English and German invoice vocabulary (`Invoice No.`,
+   `Rechnungs-Nr.`, `Invoice Date`/`Rechnungsdatum`, `Subtotal`/`Zwischensumme`, `MwSt`, `Gesamtbetrag`, …).
+   Where nothing is labelled, value shapes take over: money tokens across US/EU separators, signs and
+   parentheses; dates in ISO, `DD.MM.YYYY`, `MM/DD/YYYY` and abbreviated-month forms; document ids
+   (`INV-2048`, `RE-2026-0042`, `#4471`); currency markers (`$`, `€`, `£`, `USD`/`EUR`/`GBP`); the vendor
+   from the page header; and a subtotal/tax/total triple found by solving `a + b = c` over the document's
+   amounts. A high-confidence match overwrites the draft, so a tiny VLM cannot invent a value or lose a
+   decimal point Tesseract actually saw; the trace records every override with its source line. The trace
+   also reports the model's own draft score **before** anchoring, so model differences stay visible rather
+   than being hidden by the OCR layer.
 4. **Deterministic gate.** Schema/type validation, required fields, patterns/enums/min-max and an optional
 money check (`subtotal, tax, total` by default, meaning `subtotal + tax = total`) run *before* the model is
 allowed to approve. Their exact error text is injected into the next prompt.
-5. **Checklist audit + targeted patches.** The verifier must list findings across document type, dates,
-names/IDs, line-item quantities and totals, then answer `APPROVED` or with patches
-(`{"field", "old", "new", "reason"}`). A patch whose `old` no longer matches the draft is rejected rather
-than applied, so a stale verifier cannot clobber a newer correction.
-6. **Guardrails.** An approval is accepted only when the audit has at least 3 items **and** every
-deterministic check passes — a rubber-stamp approval is rejected and the loop continues. The draft is hashed
-each pass: a repeated hash (A→B→A) ends the loop as **needs review**, as does exceeding the hard pass cap
-(1–3 passes, default 2). The raw OCR text is re-anchored in every prompt, so the draft cannot drift away
-from the exact characters.
-7. **Outcome.** Each model card shows the full trace — OCR, candidates, anchored draft, per-pass checklist, applied/rejected
-patches, check results and the loop decision — plus the final JSON. Give a golden extraction to score the
-result field by field (pass/partial/fail), which makes OCR/VLM accuracy comparable across models.
+5. **Deterministic verdict.** Approval no longer depends on a 500M model emitting a usable audit. Five
+   checklist items are evaluated against the extraction itself: required fields present, deterministic
+   checks clean, every required value found in the OCR text, at least 80% of required fields anchored to
+   printed evidence, and OCR confidence ≥50%. When all five hold the run completes **✅ verified from OCR
+   evidence** and skips the verify passes; the model's draft is still scored separately. A model
+   `APPROVED` remains the fallback when that evidence is thin.
+6. **Checklist audit + targeted patches.** When the loop runs, the verifier must list findings across
+   document type, dates, names/IDs, line-item quantities and totals, then answer `APPROVED` or with patches
+   (`{"field", "old", "new", "reason"}`). A patch whose `old` no longer matches the draft is rejected
+   rather than applied, so a stale verifier cannot clobber a newer correction. The evidence checklist is
+   re-evaluated after each patch pass.
+7. **Guardrails.** A model approval is accepted only when the audit has at least 3 items **and** every
+   deterministic check passes — a rubber-stamp approval is rejected and the loop continues. The draft is
+   hashed each pass: a repeated hash (A→B→A) ends the loop as **needs review**, as does exceeding the hard
+   pass cap (1–3 passes, default 2). The raw OCR text is re-anchored in every prompt, so the draft cannot
+   drift away from the exact characters.
+8. **Outcome.** Each model card shows the full trace — OCR, candidates, anchored draft, per-pass checklist,
+   applied/rejected patches, check results and the loop decision — plus the final JSON. Give a golden
+   extraction to score the result field by field (pass/partial/fail), which makes OCR/VLM accuracy
+   comparable across models.
 
 The schema box accepts a JSON-Schema subset (`type`, `required`, `properties`, `items`, `pattern`, `enum`,
 `minimum`, `maximum`); the math box takes three field paths and disables the check when blank. The image,
 OCR, inference, validation and patching all stay on-device; only Tesseract's wasm and language data are
 fetched once from the CDN and then cached by the browser. Extraction runs sequentially, one vision model at
 a time, because the harness is already multi-pass and the checkpoints are large.
+
+### Accuracy corpus (10 rendered documents)
+
+`fixtures/corpus/` holds ten deterministic rendered documents plus a manifest of golden extractions,
+generated by `tools/gen-extraction-corpus.py` (Pillow, fixed font, fixed noise seed). It goes beyond
+clean labelled invoices: US and EU decimal conventions, thousands separators, a negative credit note,
+abbreviated and day-first dates, USD/EUR/GBP markers, two line-item tables, three label-free receipts
+(values only) and one degraded scan (1.2° skew, 0.72 contrast, speckle). Regenerate with:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install pillow
+.venv/bin/python tools/gen-extraction-corpus.py
+```
+
+Open the bench from the repo root (`python3 -m http.server 3000`), choose **📄 Document extraction**,
+then **📊 Run 10-document corpus** in step 1. The runner sends every fixture through the same path as a
+normal run — real Tesseract OCR, the selected VLM, OCR anchoring, deterministic verdict — and prints a
+table with per-document OCR confidence, model draft score (before anchoring), final score (after
+anchoring), anchored field count and outcome. The last run is also stored in `window.__lastCorpus`, and
+the two committed runs are recorded in `fixtures/corpus/RESULTS.md`.
 
 ## Context sweep (the prefill wall)
 
