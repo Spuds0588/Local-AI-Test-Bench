@@ -145,6 +145,35 @@ These are expected, not defects to hide. They should travel with any accuracy cl
     transcription, not a verified fact. Redaction, identity and eligibility checks belong to the
     consuming system.
 
+## Source-quality gate (2026-12-01)
+
+The harness now stops when the source cannot support the schema instead of looping. The calibration is
+itself a finding: **a hard OCR-confidence floor would have been wrong.** Two synthetic degraded scans read
+at 60% and 62% OCR confidence but score 100% because every required field is evidenced; the real corpus's
+only 0% document reads at 55% with 0/2 required fields (0/3 scored), and the 25% judgment reads at 90%
+with only 2/4 fields.
+The stop signal is therefore **required-field coverage**, not mean confidence:
+
+| Condition | Action |
+|---|---|
+| Required-field coverage ≤ 50% | Stop before the model draft (`insufficient_evidence`; `source_unreadable` if OCR is also <65%) |
+| OCR <72% and coverage <75% | One preprocessing retry (2×, grayscale, contrast); stop if still below |
+| OCR <65% but coverage ≥75% | Proceed (`low_confidence_complete`) — evidence wins |
+| Coverage 50–75% | Proceed with at most one verify pass |
+| A field has no OCR candidate | Report it missing; never retry that field |
+| Budget | 2 OCR passes, 1 model draft, 1 JSON repair, 1 partial-evidence verify pass |
+
+On the committed corpus this stops 17 (55%, 0/2 required) and 11 (90%, 2/4): raw **86.7%** over 23 becomes
+**93.7%** over the 21 resolvable documents (95/102 fields, 88.1% → 93.1% field accuracy). The raw number
+remains the headline; the gated number is a coverage-adjusted view, not a replacement. Document 11 is a
+red-ink legibility failure at 300 DPI, not a low-resolution scan, so it is reported separately from 17.
+
+Limits of the gate: the thresholds come from 23 real + 40 synthetic documents and are Tesseract-version
+dependent; a doc with complete field coverage but wrong values still proceeds (the score catches it); and
+page-coverage failures (a lender on page 2) look like missing evidence, not like a bad scan. The right
+calibration is a resolution ladder on clean pages (300 → 100 DPI with blur/noise), not more tuning on this
+set. The user-facing explanation and the per-status guidance are in `ocr-quality-gate.html`.
+
 ## What would actually move the needle next
 
 Ranked by expected value, not by ease:
@@ -159,6 +188,8 @@ Ranked by expected value, not by ease:
 4. **Positional OCR (TSV/hOCR) for flattened tables.** Most of the remaining layout rules exist because
    plain text loses columns; word boxes would replace several heuristics with one general reader.
 5. **A third, untouched wave** of real documents to measure whether the rules generalize or merely fit.
+6. **A resolution ladder** to calibrate the gate's 50%/72% boundaries on degraded renders rather than on
+   the 23-document corpus.
 
 Not worth doing next: more alias entries for the same forms, more per-document special cases, or
 chasing the last redacted fields with string heuristics. Those are the flat part of the curve.

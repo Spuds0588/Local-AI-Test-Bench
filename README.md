@@ -237,6 +237,30 @@ OCR, inference, validation and patching all stay on-device; only Tesseract's was
 fetched once from the CDN and then cached by the browser. Extraction runs sequentially, one vision model at
 a time, because the harness is already multi-pass and the checkpoints are large.
 
+#### Source-quality gate
+
+Before any model draft, the harness measures how much of the schema the OCR text can actually evidence.
+It stops when **half or fewer of the required fields** have a candidate, caps verify passes when coverage is
+partial, and gives low-confidence OCR one preprocessing retry only when coverage is also thin. Confidence
+alone never rejects a page: the synthetic degraded scans read at 60–62% OCR confidence but still score 100%,
+while a 90%-confidence red-ink judgment stops at 2/4 fields. The loop budget is two OCR passes, one model
+draft, one JSON repair and one verify pass for partial evidence. The thresholds and worked examples are in
+[`ocr-quality-gate.html`](ocr-quality-gate.html); they live in `EXTRACT_QUALITY_GATE` and are unit-tested.
+
+#### Your own document set
+
+The extraction panel also accepts several **PDFs and images at once**. PDF pages are rasterized locally
+with pdf.js, every page is OCR'd up to the page limit, and the vision model reads page one; an optional
+`filename → golden JSON` map turns on field scoring. Each row shows OCR confidence, gate code, required-field
+coverage, score and extracted JSON, and the run downloads as JSON. **OCR-only set** skips the model entirely.
+Nothing is uploaded — the PDFs, OCR and inference stay in the browser.
+
+The committed accuracy numbers below are **OCR-only**, not a VLM measurement. The harness can run the six
+registered vision models; the corpus default is **SmolVLM-500M-Instruct**. Selecting several vision models in
+step 2 compares their drafts on the same document, and the corpus runner can be pointed at one model at a time.
+Before adding another model in this class, benchmark the existing SmolVLM-256M, SmolVLM-500M and
+LFM2.5-VL-450M on a fixed subset; the committed numbers say nothing yet about which VLM is best.
+
 ### Accuracy corpus (40 rendered documents, v4)
 
 `fixtures/corpus/` holds forty deterministic rendered documents plus a manifest of golden extractions,
@@ -303,8 +327,10 @@ documents ≥90%, 19/23 verified). The second wave of twelve unseen documents we
 **83.5%**; the synthetic 40-document corpus stayed at **100%** throughout, which is the regression
 backtest. The remaining 13 misses are mostly OCR limits: red ink on a court form, a low-quality
 redacted DD-214, a `4%` read as `49%`, a name the scan never produced, and one pay date misread by two
-days. The full table, the rule changes, and the limits of the approach — including why further tuning is
-in the flat part of the curve — are in `fixtures/real/RESULTS.md` and [`history.md`](history.md).
+days. With the source gate applied, two documents stop and the resolvable 21 score **93.7%** (95/102 fields);
+the raw 86.7% stays the headline. The full table, the rule changes, and the limits of the approach — including
+why further tuning is in the flat part of the curve — are in `fixtures/real/RESULTS.md` and
+[`history.md`](history.md); the gate is explained in [`ocr-quality-gate.html`](ocr-quality-gate.html).
 
 ```bash
 npm run corpus:real           # score the deterministic layer on the real documents
@@ -518,6 +544,7 @@ tools/test-vision.mjs     Smoke test: downloads + runs real VLMs on a fixture im
 tools/lib/vision-request.mjs  Shared vision prompt/processor logic (mirrors adapterVision)
 fixtures/corpus/captures.json  Committed Tesseract OCR captures for the offline replay
 fixtures/real/            23 public real-world documents, per-document schemas, captures and results
+ocr-quality-gate.html    Explainer for the source-quality gate and user-supplied document sets
 vendor/needle/            Needle 2 engine (needle.js/needle.wasm) + weights (needle2.cact)
                           Vendored so the bench works without hitting HF for Needle 2.
                           Apache-2.0 © Cactus Compute — see vendor/needle/LICENSE

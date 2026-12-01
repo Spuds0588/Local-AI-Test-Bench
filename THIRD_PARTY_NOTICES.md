@@ -57,6 +57,7 @@ extraction accuracy; the source URLs remain the canonical copies.
 | [Transformers.js](https://github.com/huggingface/transformers.js) (`@huggingface/transformers`) | ONNX inference (WASM/WebGPU) | Apache-2.0 |
 | [WebLLM](https://github.com/mlc-ai/web-llm) (`@mlc-ai/web-llm`) | MLC WebGPU inference | Apache-2.0 |
 | [Tesseract.js](https://github.com/naptha/tesseract.js) | Local OCR baseline for the document-extraction harness (loaded on demand) | Apache-2.0 |
+| [pdf.js](https://github.com/mozilla/pdf.js) | Rasterizes user-supplied PDFs locally for OCR (loaded on demand) | Apache-2.0 |
 | [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (via Transformers.js) | Inference backend | MIT |
 
 Tesseract.js also downloads its WebAssembly core and the selected language

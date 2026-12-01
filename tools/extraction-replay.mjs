@@ -49,6 +49,7 @@ function blockFrom(source) {
 const WANTED = [
   'EXTRACT_DEFAULT_SCHEMA', 'extractOcrCandidates', 'extractGroundDraft', 'extractCandidateText',
   'extractEvidenceVerdict', 'extractValidate', 'extractMathRule', 'extractScore',
+  'extractQualityGate', 'extractRequiredCoverage',
   'extractFieldReport', 'extractGrounding', 'extractLocaleHint', 'extractMoneyValue',
   'extractIsoDate', 'extractLabelValue', 'extractLabelLike', 'extractCoerce',
 ];
@@ -133,6 +134,8 @@ function evaluate(X, doc, capture) {
     draft, schema, checks, candidates, grounding,
     ocrConfidence: capture.confidence,
   });
+  const coverage = X.extractRequiredCoverage ? X.extractRequiredCoverage(draft, candidates, schema) : null;
+  const gate = X.extractQualityGate ? X.extractQualityGate({ ocrConfidence: capture.confidence, draft, candidates, schema, ocrPasses: 1 }) : null;
   const score = X.extractScore(draft, doc.expected);
   const lineScore = doc.line_items_expected
     ? X.extractScore({ line_items: draft.line_items }, { line_items: doc.line_items_expected })
@@ -145,6 +148,7 @@ function evaluate(X, doc, capture) {
     split: doc.split || 'regression',
     class: doc.class || 'labelled',
     ocrConfidence: capture.confidence,
+    gate, coverage,
     candidates: candidates.length,
     anchored: seeded.applied.length,
     score: score ? score.score : null,
@@ -162,10 +166,12 @@ function evaluate(X, doc, capture) {
 function pct(v) { return v == null ? '  —  ' : `${(v * 100).toFixed(1)}%`.padStart(6); }
 
 function table(rows) {
-  console.log('  #  document                    split     OCR   anchored  score   items   verdict   missed');
+  console.log('  #  document                    split     OCR   gate                 coverage  score   items   verdict   missed');
   rows.forEach((r, i) => {
+    const g = r.gate ? `${r.gate.action === 'stop' ? 'STOP' : r.gate.code}` : '—';
+    const cov = r.coverage ? `${Math.round(r.coverage.ratio * 100)}%` : '—';
     console.log(`  ${String(i + 1).padStart(2)}  ${r.id.padEnd(26)}  ${r.split.padEnd(8)}  ` +
-      `${r.ocrConfidence == null ? '—' : Math.round(r.ocrConfidence) + '%'}  ${String(r.anchored).padStart(8)}  ` +
+      `${r.ocrConfidence == null ? '—' : Math.round(r.ocrConfidence) + '%'}  ${g.padEnd(20)}  ${cov.padStart(8)}  ` +
       `${pct(r.score)}  ${pct(r.lineScore)}  ${r.verdict.padEnd(8)}  ` +
       `${r.missing.length ? r.missing.join(',') : '—'}`);
   });
@@ -186,6 +192,14 @@ function summary(rows, label) {
     const s = list.filter(r => r.score != null);
     const m = s.length ? s.reduce((a, r) => a + r.score, 0) / s.length : null;
     console.log(`  ${split.padEnd(10)} ${list.length} doc(s) · mean ${m == null ? '—' : (m * 100).toFixed(1) + '%'}`);
+  }
+  const resolvable = rows.filter(r => !r.gate || r.gate.action !== 'stop');
+  const resolvableScored = resolvable.filter(r => r.score != null);
+  const resolvableMean = resolvableScored.length
+    ? resolvableScored.reduce((a, r) => a + r.score, 0) / resolvableScored.length : null;
+  if (resolvable.length !== rows.length) {
+    console.log(`  source gate  ${rows.length - resolvable.length} stopped · ${resolvable.length} resolvable · ` +
+      `mean ${resolvableMean == null ? '—' : (resolvableMean * 100).toFixed(1) + '%'}`);
   }
   const withItems = rows.filter(r => r.lineScore != null);
   if (withItems.length) {
@@ -228,14 +242,24 @@ if (has('json')) {
     corpus: manifest.name,
     schemaVersion: manifest.version,
     captures: { engine: store.engine, capturedAt: store.capturedAt },
-    summary: {
-      documents: rows.length,
-      scored: rows.filter(r => r.score != null).length,
-      mean: currentMean,
-      pass90: rows.filter(r => r.score != null && r.score >= 0.9).length,
-      verified: rows.filter(r => r.verdict === 'verified').length,
-      lineItems: rows.filter(r => r.lineScore != null).map(r => ({ id: r.id, score: r.lineScore })),
-    },
+    summary: (() => {
+      const gateStopped = rows.filter(r => r.gate && r.gate.action === 'stop');
+      const resolvableRows = rows.filter(r => !r.gate || r.gate.action !== 'stop');
+      const resolvableScored = resolvableRows.filter(r => r.score != null);
+      const resolvableMean = resolvableScored.length
+        ? resolvableScored.reduce((a, r) => a + r.score, 0) / resolvableScored.length : null;
+      return {
+        documents: rows.length,
+        scored: rows.filter(r => r.score != null).length,
+        mean: currentMean,
+        pass90: rows.filter(r => r.score != null && r.score >= 0.9).length,
+        verified: rows.filter(r => r.verdict === 'verified').length,
+        gated: gateStopped.map(r => ({ id: r.id, code: r.gate.code, coverage: r.coverage })),
+        resolvable: resolvableRows.length,
+        resolvableMean,
+        lineItems: rows.filter(r => r.lineScore != null).map(r => ({ id: r.id, score: r.lineScore })),
+      };
+    })(),
     rows,
   };
   if (out) {

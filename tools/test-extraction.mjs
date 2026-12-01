@@ -40,6 +40,7 @@ const names = [
   'extractTableItems',
   'extractLabelValue', 'extractLabelLike', 'extractLocaleHint',
   'extractEvidenceVerdict', 'extractOutputTemplate', 'extractCoerce',
+  'EXTRACT_QUALITY_GATE', 'extractRequiredCoverage', 'extractQualityGate',
   'extractCanonical', 'extractHash', 'extractNextStep', 'extractParseVerdict', 'extractScore',
   'extractLeafEntries', 'extractLeafMatches', 'extractFieldReport',
   'extractInitialPrompt', 'extractRepairPrompt', 'extractVerifyPrompt', 'extractLooksDegenerate',
@@ -72,6 +73,21 @@ const validDraft = {
   line_items: [{ description: 'Widget', quantity: 2, amount: 52.00 }],
 };
 const errors = d => X.extractValidate(d, schema, math);
+
+console.log('\nextractQualityGate (source sufficiency)');
+const gateSchema = { type: 'object', required: ['a', 'b', 'c', 'd'], properties: {
+  a: { type: 'string' }, b: { type: 'string' }, c: { type: 'string' }, d: { type: 'string' } } };
+const gateCands = n => Array.from({ length: n }, (_, i) => ({ field: ['a', 'b', 'c', 'd'][i], value: 'x' }));
+eq('55% OCR with no evidence stops as unreadable', X.extractQualityGate({ ocrConfidence: 55, schema: gateSchema, draft: {}, candidates: [] }).code, 'source_unreadable');
+eq('68% with 3/5 fields asks for one preprocessing retry', X.extractQualityGate({ ocrConfidence: 68, draft: {}, candidates: gateCands(3), schema: { type: 'object', required: ['a','b','c','d','e'], properties: {} }, ocrPasses: 1 }).action, 'retry_ocr');
+eq('68% still at 3/5 after the retry stops', X.extractQualityGate({ ocrConfidence: 68, draft: {}, candidates: gateCands(3), schema: { type: 'object', required: ['a','b','c','d','e'], properties: {} }, ocrPasses: 2 }).action, 'stop');
+eq('74% with every field evidenced proceeds', X.extractQualityGate({ ocrConfidence: 74, schema: gateSchema, draft: {}, candidates: gateCands(4) }).code, 'ok');
+eq('60% with every field evidenced still proceeds', X.extractQualityGate({ ocrConfidence: 60, schema: gateSchema, draft: {}, candidates: gateCands(4) }).code, 'low_confidence_complete');
+eq('half coverage stops', X.extractQualityGate({ ocrConfidence: 90, schema: gateSchema, draft: {}, candidates: gateCands(2) }).code, 'insufficient_evidence');
+const partial = X.extractQualityGate({ ocrConfidence: 90, draft: {}, candidates: gateCands(3), schema: { type: 'object', required: ['a','b','c','d','e'], properties: {} } });
+eq('partial coverage caps verify passes', [partial.code, partial.maxPasses], ['partial_evidence', 1]);
+eq('coverage counts a draft value as evidence', X.extractRequiredCoverage({ a: 'x', b: null }, [], gateSchema).covered, 1);
+eq('a schema with no required fields cannot be gated on coverage', X.extractRequiredCoverage({}, [], { type: 'object' }).ratio, 1);
 
 console.log('\nextractParseJsonObject');
 eq('plain object', X.extractParseJsonObject('{"a":1}').a, 1);

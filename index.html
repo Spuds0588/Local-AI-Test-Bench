@@ -200,6 +200,16 @@
     .harness-trace { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.76rem; line-height: 1.55; }
     .extract-schema { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; }
     .extract-fields { display: flex; gap: 1rem; align-items: flex-end; flex-wrap: wrap; }
+    .own-set { border: 1px solid var(--border); border-radius: 8px; padding: 0.7rem 0.85rem; background: var(--surface2); }
+    .own-set > summary { cursor: pointer; font-weight: 600; font-size: 0.86rem; }
+    .own-set[open] > summary { margin-bottom: 0.35rem; }
+    .set-list { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+    .set-chip { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.45rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 0.74rem; }
+    .set-chip button { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 0.8rem; padding: 0; }
+    .set-chip button:hover { color: var(--danger); }
+    #setResults { margin-top: 0.65rem; }
+    #setResults details { border: 1px solid var(--border); border-radius: 6px; margin-top: 0.45rem; padding: 0.45rem 0.6rem; background: var(--surface); }
+    #setResults pre { max-height: 260px; overflow: auto; font-size: 0.72rem; }
 
     /* Drop zones (image + file context) */
     .drop-field { position: relative; }
@@ -410,11 +420,11 @@
         <div id="extractPanel" style="display:none;">
           <div class="drop-field">
             <label class="dropzone" id="docDrop">
-              <input type="file" id="docInput" accept="image/*" hidden>
+              <input type="file" id="docInput" accept="image/*,.pdf,application/pdf" hidden>
               <span class="dz-icon" aria-hidden="true">📄</span>
               <span class="dz-copy">
                 <span class="dz-title">Drop a document photo or scan here, or click to browse</span>
-                <span class="dz-sub" id="docDropName">PNG · JPEG · WebP — OCR runs in a worker, on-device</span>
+                <span class="dz-sub" id="docDropName">PNG · JPEG · WebP · PDF — OCR runs in a worker, on-device</span>
               </span>
               <span id="docPreview" class="vision-preview"></span>
             </label>
@@ -437,11 +447,39 @@
           <label>Expected extraction <span class="hint">(golden JSON — optional, turns on field scoring)</span>
             <textarea id="extractExpected" class="extract-schema" rows="4" spellcheck="false" placeholder='{"vendor":"Acme","invoice_date":"2024-01-05","total":112.82}'></textarea>
           </label>
+          <details id="ownSetPanel" class="own-set">
+            <summary>📁 Test your own document set <span class="hint">PDF or images · stays on-device</span></summary>
+            <div class="drop-field" style="margin-top:0.7rem;">
+              <label class="dropzone" id="setDrop">
+                <input type="file" id="setInput" accept="image/*,.pdf,application/pdf" multiple hidden>
+                <span class="dz-icon" aria-hidden="true">📚</span>
+                <span class="dz-copy">
+                  <span class="dz-title">Drop PDFs or document images here, or click to browse</span>
+                  <span class="dz-sub">Several files at once · PDF pages are rendered and OCR'd locally</span>
+                </span>
+              </label>
+            </div>
+            <div id="setList" class="set-list hint">No files selected.</div>
+            <div class="extract-fields">
+              <label>PDF pages max <input id="setMaxPages" type="number" value="5" min="1" max="10" style="width:70px"></label>
+              <label>Model <select id="setModel" style="min-width:210px"></select></label>
+              <button type="button" id="setRun" class="btn-small btn-secondary">▶ Run set</button>
+              <button type="button" id="setOcrRun" class="btn-small btn-secondary">⚡ OCR-only set</button>
+              <button type="button" id="setClear" class="btn-small btn-secondary">Clear</button>
+              <button type="button" id="setDownload" class="btn-small btn-secondary" disabled>⬇️ Set JSON</button>
+            </div>
+            <span id="setStatus" class="hint">The same schema applies to every file; replace the default invoice schema above with one that matches your documents. Optional expected values can be keyed by file name.</span>
+            <label>Expected values per file <span class="hint">(optional JSON map: filename → golden)</span>
+              <textarea id="setExpected" class="extract-schema" rows="3" spellcheck="false" placeholder='{"scan.pdf":{"vendor":"Acme","total":112.82}}'></textarea>
+            </label>
+            <p class="hint" style="margin:0;">Every file goes through the <a href="ocr-quality-gate.html" target="_blank" rel="noopener">source-quality gate</a>. Files with evidence for half or fewer required fields stop before the model draft; low OCR confidence with incomplete evidence gets one preprocessing retry, while low confidence with complete evidence still proceeds. PDFs are OCR'd across up to the page limit; the vision model sees page one.</p>
+            <div id="setResults"></div>
+          </details>
           <div class="extract-fields" style="border-top:1px solid var(--border); padding-top:0.7rem;">
             <label>Accuracy corpus
               <select id="corpusSet" style="min-width:170px">
                 <option value="synthetic">Synthetic (40)</option>
-                <option value="real">Real-world (11)</option>
+                <option value="real">Real-world (23)</option>
               </select>
             </label>
             <label>Model
@@ -2715,6 +2753,73 @@ tide tables still matter to the handful of boats that moor at the quay.
       };
     }
 
+    /* Source-quality gate for the document-extraction harness. The thresholds
+       come from the 23-document real corpus: the only 0% document scans at 55%
+       OCR confidence, the lowest 100% document sits at 74%, and a 90%-confidence
+       red-ink judgment still has evidence for only half its required fields.
+       The gate therefore stops on poor OCR and on thin required-field coverage,
+       not on DPI (the 0% scan is 250 DPI; two 200 DPI documents score 100%). */
+    const EXTRACT_QUALITY_GATE = Object.freeze({
+      hardFloor: 65,          // mean OCR confidence below this: stop, no model call
+      retryFloor: 72,         // below this (after a retry): stop
+      coverageStop: 0.5,      // at or below half the required fields evidenced: stop
+      coveragePartial: 0.75,  // below this: at most one verify pass
+      maxOcrPasses: 2,        // original OCR + one preprocessing retry
+      maxRepairPasses: 1,     // one JSON repair, then stop
+    });
+
+    function extractRequiredCoverage(draft, candidates, schema) {
+      const required = schema && Array.isArray(schema.required) ? schema.required : [];
+      const evidenced = new Set((candidates || []).map(c => c && c.field).filter(Boolean));
+      let covered = 0;
+      for (const key of required) {
+        if (evidenced.has(key)) covered++;
+        else if (draft && draft[key] != null && draft[key] !== '') covered++;
+      }
+      const total = required.length;
+      return { required: total, covered, ratio: total ? covered / total : 1 };
+    }
+
+    /* Decide whether the source has enough evidence to keep spending passes.
+       `retry_ocr` is only returned once; after the second pass a confidence in
+       the retry band becomes a stop. */
+    function extractQualityGate(input) {
+      const o = input || {};
+      const G = EXTRACT_QUALITY_GATE;
+      const coverage = o.coverage || extractRequiredCoverage(o.draft, o.candidates, o.schema);
+      const conf = typeof o.ocrConfidence === 'number' && isFinite(o.ocrConfidence) ? o.ocrConfidence : null;
+      const passes = o.ocrPasses == null ? 1 : o.ocrPasses;
+      const shown = conf == null ? 'unknown' : conf.toFixed(0) + '%';
+      const pct = Math.round(coverage.ratio * 100) + '%';
+      // Coverage is the stop signal. Two synthetic degraded scans read at 60%
+      // and 62% confidence yet score 100%, so a low mean alone must not reject
+      // a page whose required fields are all evidenced.
+      if (coverage.required >= 2 && coverage.ratio <= G.coverageStop) {
+        const unreadable = conf != null && conf < G.hardFloor;
+        return { action: 'stop', code: unreadable ? 'source_unreadable' : 'insufficient_evidence', confidence: conf, coverage,
+          reason: `only ${pct} of required fields have OCR evidence (floor ${G.coverageStop * 100}%)` +
+            (unreadable ? `; OCR confidence ${shown} is also below ${G.hardFloor}%` : '') };
+      }
+      if (conf != null && conf < G.retryFloor && coverage.ratio < G.coveragePartial) {
+        if (passes < G.maxOcrPasses) {
+          return { action: 'retry_ocr', code: 'low_confidence', confidence: conf, coverage,
+            reason: `OCR confidence ${shown} is low and only ${pct} of required fields are evidenced` };
+        }
+        return { action: 'stop', code: 'source_unreadable', confidence: conf, coverage,
+          reason: `OCR confidence ${shown} stayed low with only ${pct} of required fields evidenced after preprocessing` };
+      }
+      if (conf != null && conf < G.hardFloor) {
+        return { action: 'proceed', code: 'low_confidence_complete', confidence: conf, coverage, maxPasses: null,
+          reason: `OCR confidence ${shown} is low but ${pct} of required fields are evidenced` };
+      }
+      if (coverage.ratio < G.coveragePartial) {
+        return { action: 'proceed', code: 'partial_evidence', confidence: conf, coverage, maxPasses: 1,
+          reason: `${pct} of required fields have OCR evidence; verify passes capped at one` };
+      }
+      return { action: 'proceed', code: 'ok', confidence: conf, coverage, maxPasses: null,
+        reason: `${pct} of required fields have OCR evidence` };
+    }
+
     function extractInitialPrompt(schemaText, ocrText, candidates, schema) {
       let templateSchema = schema;
       if (!templateSchema) { try { templateSchema = JSON.parse(schemaText); } catch (e) { templateSchema = {}; } }
@@ -4760,6 +4865,7 @@ tide tables still matter to the handful of boats that moor at the quay.
       const stages = [];
       const passTokens = Math.min(1400, Math.max(200, maxTokens || 1200));
       let totalTokens = 0, ocr = null, draft = null, modelDraft = null, checks = [], passes = 0, patchesTotal = 0, groundedTotal = 0;
+      let ocrPasses = 1, gate = null, gateStop = false;
       let lastReply = '';
       let candidates = [];
       let ocrOnlyDraft = null, ocrOnlyScore = null;
@@ -4787,9 +4893,18 @@ tide tables still matter to the handful of boats that moor at the quay.
         s.phase = 'ocr';
         card.setStatus('OCR — baseline…');
         try {
-          ocr = await runOcrBaseline(visionBlob, cfg.lang, card, cfg.ocr);
+          if (cfg.ocrResult && cfg.ocrResult.text) {
+            // Uploaded sets OCR every PDF page before the harness runs; reusing
+            // that text avoids a second Tesseract sweep of page one.
+            ocr = cfg.ocrResult;
+            ocrPasses = cfg.ocrPasses || 2;
+          } else {
+            ocr = await runOcrBaseline(visionBlob, cfg.lang, card, cfg.ocr);
+            ocrPasses = 1;
+          }
           log(`✔ ${model.label} OCR — ${ocr.text.length} chars` +
-            (ocr.confidence != null ? ` · ${ocr.confidence.toFixed(0)}% confidence` : ''), 'ok');
+            (ocr.confidence != null ? ` · ${ocr.confidence.toFixed(0)}% confidence` : '') +
+            (ocrPasses > 1 ? ' · preprocessed retry' : ''), 'ok');
         } catch (e) {
           log(`⚠ OCR engine unavailable (${e.message}) — falling back to the vision model's transcription.`, 'warn');
         }
@@ -4864,8 +4979,64 @@ tide tables still matter to the handful of boats that moor at the quay.
         ocrOnlyDraft = extractGroundDraft({}, candidates, cfg.schema).draft;
         ocrOnlyScore = cfg.expected ? extractScore(ocrOnlyDraft, cfg.expected) : null;
         say(`OCR-only baseline (no model): ${ocrOnlyScore ? ocrOnlyScore.detail : 'not scored'}`);
-        const ocrLocale = extractLocaleHint(ocr.text);
+        let ocrLocale = extractLocaleHint(ocr.text);
 
+        // ---- 1b. source-quality gate -------------------------------------
+        // Stop spending OCR/model passes when the page itself cannot support a
+        // reliable extraction. The thresholds are documented on the linked
+        // explainer page and unit-tested with the rest of EXTRACT_BLOCK.
+        let coverage = extractRequiredCoverage(ocrOnlyDraft, candidates, cfg.schema);
+        // A VLM transcription fallback has no OCR confidence and its text was
+        // just produced by the model; do not gate it before that model can
+        // draft. The normal Tesseract path is gated normally.
+        const gateCoverage = ocr.source === 'vlm-fallback' ? { ...coverage, ratio: 1 } : coverage;
+        gate = extractQualityGate({ ocrConfidence: ocr.confidence, draft: ocrOnlyDraft, candidates, schema: cfg.schema, ocrPasses, coverage: gateCoverage });
+        // The retry is deliberately decided *after* candidate extraction: the
+        // gate needs field coverage, not only the page's confidence average.
+        if (gate.action === 'retry_ocr' && !cfg.ocrResult && ocrPasses < EXTRACT_QUALITY_GATE.maxOcrPasses) {
+          say(`⚠ ${gate.reason} — one preprocessing pass`);
+          card.setStatus('OCR — preprocessing retry…');
+          try {
+            const retry = await runOcrBaseline(visionBlob, cfg.lang, card,
+              { ...(cfg.ocr || {}), scale: 2, grayscale: true, contrast: 1.15 });
+            ocrPasses = 2;
+            const before = ocr.confidence == null ? -1 : ocr.confidence;
+            const after = retry.confidence == null ? -1 : retry.confidence;
+            if (after >= before || retry.text.length > ocr.text.length * 1.05) {
+              ocr = { ...retry, source: 'tesseract-preprocessed' };
+            }
+            say(`↳ preprocessing retry read ${retry.confidence == null ? '—' : retry.confidence.toFixed(0) + '%'} — keeping ${ocr.source}`);
+            candidates = extractOcrCandidates(ocr.text, cfg.schema);
+            ocrOnlyDraft = extractGroundDraft({}, candidates, cfg.schema).draft;
+            ocrOnlyScore = cfg.expected ? extractScore(ocrOnlyDraft, cfg.expected) : null;
+            ocrLocale = extractLocaleHint(ocr.text);
+            coverage = extractRequiredCoverage(ocrOnlyDraft, candidates, cfg.schema);
+            gate = extractQualityGate({ ocrConfidence: ocr.confidence, draft: ocrOnlyDraft, candidates, schema: cfg.schema, ocrPasses });
+          } catch (retryErr) {
+            say(`⚠ preprocessing retry failed: ${retryErr.message}`);
+          }
+        }
+        if (gate.action === 'retry_ocr') {
+          gate = { ...gate, action: 'stop', code: 'source_unreadable',
+            reason: `${gate.reason}; the preprocessing retry did not raise confidence` };
+        }
+        gateStop = gate.action === 'stop';
+        say('\n── SOURCE-QUALITY GATE ───────────────');
+        say(`${gate.code} — ${gate.reason}`);
+        say(`required coverage ${coverage.covered}/${coverage.required} (${Math.round(coverage.ratio * 100)}%) · ` +
+          `OCR ${ocr.confidence == null ? 'unknown' : ocr.confidence.toFixed(0) + '%'} · attempts ${ocrPasses}/${EXTRACT_QUALITY_GATE.maxOcrPasses}`);
+        if (gateStop) {
+          draft = ocrOnlyDraft;
+          checks = extractValidate(draft, cfg.schema, cfg.mathRule);
+          outcome = 'review';
+          reason = gate.reason;
+          say('⛔ stopped before the model draft — no further OCR or model passes');
+        } else if (gate.maxPasses && cfg.maxPasses > gate.maxPasses) {
+          cfg.maxPasses = gate.maxPasses;
+          say(`↳ partial evidence — verify passes capped at ${gate.maxPasses}`);
+        }
+
+        if (!gateStop) {
         // ---- 2. initial draft (deterministic-ish baseline) ----------------
         card.setStatus('Extracting initial draft…');
         const init = await visionCall(extractInitialPrompt(cfg.schemaText, ocr.text, candidates), EXTRACT_SYSTEM_INITIAL, 'extract · pass 0');
@@ -5037,6 +5208,7 @@ tide tables still matter to the handful of boats that moor at the quay.
           if (decision.action === 'approve') { outcome = 'approved'; reason = decision.reason; break; }
           if (decision.action === 'review') { outcome = 'review'; reason = decision.reason; break; }
         }
+        } // end source-quality gate: model path
 
         // A loop that never reached a verdict is a review, not a third outcome;
         // normalise it so the trace, history and CSV only ever see two states.
@@ -5068,6 +5240,10 @@ tide tables still matter to the handful of boats that moor at the quay.
         if (score) result.scores.push(score);
         result.harness = {
           outcome, reason, passes, patches: patchesTotal, checks,
+          gate: gate ? {
+            action: gateStop ? 'stop' : 'proceed', code: gate.code, reason: gate.reason,
+            confidence: ocr.confidence, coverage, ocrPasses, maxPasses: gate.maxPasses || null,
+          } : null,
           ocr: { chars: ocr.text.length, confidence: ocr.confidence, words: ocr.words, source: ocr.source },
           ocrText: ocr.text, ocrConfidence: ocr.confidence, ocrSource: ocr.source,
           anchored: groundedTotal, ocrCandidates: candidates.length, candidates,
@@ -5102,11 +5278,14 @@ tide tables still matter to the handful of boats that moor at the quay.
           ? (verdictSource === 'deterministic'
               ? '✅ verified from OCR evidence'
               : `✅ approved · ${passes} verify pass${passes === 1 ? '' : 'es'}`)
-          : `⚠️ needs review — ${escHTML(reason)}`);
+          : (gateStop
+              ? `⛔ source gate — ${escHTML(reason)}`
+              : `⚠️ needs review — ${escHTML(reason)}`));
         card.metrics(`<span class="metric">⏱️ <b>${fmt(totalSecs)}s</b></span>
           <span class="metric">~tok <b>${totalTokens}</b></span>
           <span class="metric">OCR <b>${ocr.text.length}</b> chars${ocr.confidence != null ? ` · <b>${ocr.confidence.toFixed(0)}%</b>` : ''}</span>
           <span class="metric">passes <b>${passes}/${cfg.maxPasses}</b></span>
+          ${gate ? `<span class="metric" style="color:${gateStop ? 'var(--warn)' : 'var(--success)'}" title="${escHTML(gate.reason)}">gate <b>${escHTML(gate.code)}</b> · coverage <b>${Math.round(coverage.ratio * 100)}%</b></span>` : ''}
           ${verdictSource === 'deterministic' ? '<span class="metric" style="color:var(--success)">verified</span>' : ''}
           <span class="metric">patches <b>${patchesTotal}</b></span>
           <span class="metric" title="fields replaced by a high-confidence OCR label match">anchored <b>${groundedTotal}</b></span>
@@ -5116,6 +5295,7 @@ tide tables still matter to the handful of boats that moor at the quay.
           ${modelDraftScore ? `<span class="metric" title="the model's own draft before OCR anchoring">model draft <b>${Math.round(modelDraftScore.score * 100)}%</b></span>` : ''}`);
         log(`✔ ${model.label} extraction ${outcome}${verdictSource ? ` (${verdictSource})` : ''} — ` +
           `${passes}/${cfg.maxPasses} pass(es), ${patchesTotal} patch(es)` +
+          (gate ? ` · gate ${gate.code}` : '') +
           (score ? ` · ${score.label}` : ''), outcome === 'approved' ? 'ok' : 'warn');
         return result;
       } catch (err) {
@@ -5197,11 +5377,15 @@ tide tables still matter to the handful of boats that moor at the quay.
       const overall = corpusMean(rows, 'final');
       const ocrOnlyOverall = corpusMean(rows, 'ocrOnly');
       const showItems = rows.some(r => r.lineItems != null);
+      const gated = rows.filter(r => r.gate && r.gate.action === 'stop');
+      const gatedRows = rows.filter(r => !r.gate || r.gate.action !== 'stop');
+      const gatedMean = corpusMean(gatedRows, 'final');
       host.innerHTML = `<div class="table-container"><table>
-        <thead><tr><th>Document</th><th>OCR</th><th>OCR-only</th><th>Model draft</th><th>Final</th>${showItems ? '<th>Line items</th>' : ''}<th>Anchored</th><th>Verdict</th></tr></thead>
+        <thead><tr><th>Document</th><th>OCR</th><th>Gate</th><th>OCR-only</th><th>Model draft</th><th>Final</th>${showItems ? '<th>Line items</th>' : ''}<th>Anchored</th><th>Verdict</th></tr></thead>
         <tbody>${rows.map(r => `<tr>
           <td><b>${escHTML(r.id)}</b><br><span class="hint">${escHTML(r.note || '')}</span>${r.truncated ? ' <span class="badge warn">truncated</span>' : ''}</td>
           <td>${r.ocrConfidence == null ? '—' : Math.round(r.ocrConfidence) + '%'}</td>
+          <td>${r.gate ? `<span title="${escHTML(r.gate.reason)}">${r.gate.action === 'stop' ? '⛔' : (r.gate.code === 'partial_evidence' || r.gate.code === 'low_confidence' ? '⚠️' : '✅')} ${escHTML(r.gate.code)}${r.gate.coverage ? ` · ${Math.round(r.gate.coverage.ratio * 100)}%` : ''}</span>` : '—'}</td>
           <td class="${cls(r.ocrOnly)}">${pct(r.ocrOnly)}</td>
           <td class="${cls(r.modelDraft)}">${pct(r.modelDraft)}</td>
           <td class="${cls(r.final)}">${pct(r.final)}</td>
@@ -5209,7 +5393,7 @@ tide tables still matter to the handful of boats that moor at the quay.
           <td>${r.anchored}</td>
           <td>${r.verdict === 'deterministic' ? '✅ verified' : (r.outcome === 'approved' ? '✅ approved' : '⚠️ review')}</td>
         </tr>`).join('')}</tbody></table></div>
-        <p class="hint" style="margin:0.45rem 0 0;"><b>Final ${overall == null ? '—' : (overall * 100).toFixed(1) + '%'}</b> · OCR-only ${ocrOnlyOverall == null ? '—' : (ocrOnlyOverall * 100).toFixed(1) + '%'} · model draft ${corpusMean(rows, 'modelDraft') == null ? '—' : (corpusMean(rows, 'modelDraft') * 100).toFixed(1) + '%'} · ${rows.filter(r => r.final != null).length}/${total} documents · ${escHTML(model.label)}. Final is scored after deterministic OCR anchoring; OCR-only and model draft are scored before it.</p>`;
+        <p class="hint" style="margin:0.45rem 0 0;"><b>Final ${overall == null ? '—' : (overall * 100).toFixed(1) + '%'}</b> · OCR-only ${ocrOnlyOverall == null ? '—' : (ocrOnlyOverall * 100).toFixed(1) + '%'} · model draft ${corpusMean(rows, 'modelDraft') == null ? '—' : (corpusMean(rows, 'modelDraft') * 100).toFixed(1) + '%'} · ${rows.filter(r => r.final != null).length}/${total} documents · ${escHTML(model.label)}. ${gated.length ? `<br><b>Source-gated ${gatedMean == null ? '—' : (gatedMean * 100).toFixed(1) + '%'}</b> over ${gatedRows.length} resolvable document(s); ${gated.length} stopped by the gate. ` : ''}Final is scored after deterministic OCR anchoring; OCR-only and model draft are scored before it. <a href="ocr-quality-gate.html" target="_blank" rel="noopener">How the gate works</a>.</p>`;
     }
 
     async function runCorpusFromPanel(opts = {}) {
@@ -5265,7 +5449,7 @@ tide tables still matter to the handful of boats that moor at the quay.
             final: sc ? sc.score : null,
             lineItems: h.lineItemsScore ? h.lineItemsScore.score : null,
             anchored: h.anchored || 0, outcome: h.outcome, verdict: h.verdict,
-            truncated: !!h.truncated, reason: h.reason || '',
+            gate: h.gate || null, truncated: !!h.truncated, reason: h.reason || '',
             fields: h.fields || [], modelDraftRaw: h.modelDraft || null,
             candidates: h.candidates || [], trace: h.trace || '',
             rawReply: h.rawReply || '',
@@ -5337,8 +5521,10 @@ tide tables still matter to the handful of boats that moor at the quay.
           const score = extractScore(draft, doc.expected);
           const lineItems = doc.line_items_expected
             ? extractScore({ line_items: draft.line_items }, { line_items: doc.line_items_expected }) : null;
+          // This sweep never retries OCR, so evaluate the gate after the retry budget.
+          const gate = extractQualityGate({ ocrConfidence: ocr.confidence, draft, candidates, schema: docSchema, ocrPasses: EXTRACT_QUALITY_GATE.maxOcrPasses });
           rows.push({ id: doc.id, note: doc.note, class: doc.class, split: doc.split,
-            ocrConfidence: ocr.confidence, ocrOnly: score ? score.score : null,
+            ocrConfidence: ocr.confidence, gate, ocrOnly: score ? score.score : null,
             modelDraft: null, final: score ? score.score : null,
             lineItems: lineItems ? lineItems.score : null,
             anchored: seeded.applied.length, outcome: evidence.ok ? 'approved' : 'review',
@@ -5382,6 +5568,242 @@ tide tables still matter to the handful of boats that moor at the quay.
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+
+    /* ---- User-supplied document set ------------------------------------
+       PDFs are rendered locally with pdf.js, then every page is OCR'd. The
+       same schema applies to every file; an optional filename → golden map
+       turns on field scoring. The gate is applied before the model draft, so
+       a bad copy stops without downloading or looping a VLM. */
+    let userSetFiles = [];
+    let userSetRows = [];
+    let pdfjsPromise = null;
+
+    function isPdfFile(file) {
+      return !!file && (file.type === 'application/pdf' || /\.pdf$/i.test(file.name || ''));
+    }
+
+    function isImageFile(file) {
+      return !!file && (/^image\//.test(file.type || '') || /\.(?:png|jpe?g|webp|gif|bmp)$/i.test(file.name || ''));
+    }
+
+    function getPdfjs() {
+      if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+      if (!pdfjsPromise) {
+        const base = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38';
+        pdfjsPromise = import(`${base}/build/pdf.min.mjs`).then(mod => {
+          mod.GlobalWorkerOptions.workerSrc = `${base}/build/pdf.worker.min.mjs`;
+          window.pdfjsLib = mod;
+          return mod;
+        }).catch(err => { pdfjsPromise = null; throw err; });
+      }
+      return pdfjsPromise;
+    }
+
+    async function renderPdfPages(file, maxPages) {
+      const pdfjs = await getPdfjs();
+      const data = new Uint8Array(await file.arrayBuffer());
+      const pdf = await pdfjs.getDocument({ data }).promise;
+      const count = Math.max(1, Math.min(pdf.numPages, maxPages || 5));
+      const pages = [];
+      for (let n = 1; n <= count; n++) {
+        const page = await pdf.getPage(n);
+        const base = page.getViewport({ scale: 1 });
+        const scale = Math.min(3, Math.max(2, 2000 / Math.max(1, base.width)));
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(viewport.width));
+        canvas.height = Math.max(1, Math.round(viewport.height));
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        const blob = await new Promise((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error('PDF page could not be rasterized')), 'image/png'));
+        pages.push({ blob, page: n });
+        page.cleanup();
+      }
+      return { pages, totalPages: pdf.numPages, rendered: count };
+    }
+
+    async function pagesForFile(file, maxPages) {
+      if (isPdfFile(file)) return renderPdfPages(file, maxPages);
+      return { pages: [{ blob: file, page: 1 }], totalPages: 1, rendered: 1 };
+    }
+
+    async function ocrSetPages(pages, lang, card, shouldRetry) {
+      const run = async opts => {
+        const parts = [];
+        let words = 0, weighted = 0, withConf = false;
+        for (let i = 0; i < pages.length; i++) {
+          card.setStatus(`OCR page ${i + 1}/${pages.length}…`);
+          const r = await runOcrBaseline(pages[i].blob, lang, card, opts);
+          parts.push(pages.length > 1 ? `--- page ${i + 1} ---\n${r.text}` : r.text);
+          const w = Math.max(1, r.words || 0);
+          words += w;
+          if (r.confidence != null) { weighted += r.confidence * w; withConf = true; }
+        }
+        return { text: parts.join('\n\n').trim(), confidence: withConf ? weighted / words : null,
+          words, source: 'tesseract', pages: pages.length };
+      };
+      let out = await run(null);
+      let passes = 1;
+      if (out.confidence != null && out.confidence < EXTRACT_QUALITY_GATE.retryFloor && (!shouldRetry || shouldRetry(out))) {
+        card.setStatus('OCR — low confidence, one preprocessing pass…');
+        try {
+          const retry = await run({ scale: 2, grayscale: true, contrast: 1.15 });
+          passes = 2;
+          if ((retry.confidence == null ? -1 : retry.confidence) >= (out.confidence == null ? -1 : out.confidence) || retry.text.length > out.text.length) {
+            out = { ...retry, source: 'tesseract-preprocessed' };
+          }
+        } catch (e) { /* keep the first pass */ }
+      }
+      return { ...out, passes };
+    }
+
+    function parseSetExpected() {
+      const raw = $('#setExpected') ? $('#setExpected').value.trim() : '';
+      if (!raw) return {};
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('expected map must be a JSON object');
+        return parsed;
+      } catch (e) { throw new Error('Expected values per file is not valid JSON — ' + e.message); }
+    }
+
+    function renderSetFiles() {
+      const host = $('#setList');
+      if (!host) return;
+      if (!userSetFiles.length) { host.textContent = 'No files selected.'; return; }
+      host.innerHTML = userSetFiles.map((f, i) => `<span class="set-chip">${isPdfFile(f) ? '📕' : '🖼️'} ${escHTML(f.name)} <span class="hint">${(f.size / 1024).toFixed(0)} KB</span><button type="button" data-remove="${i}" title="Remove">✕</button></span>`).join('');
+      host.querySelectorAll('button[data-remove]').forEach(b => {
+        b.onclick = () => { userSetFiles.splice(Number(b.dataset.remove), 1); renderSetFiles(); };
+      });
+    }
+
+    function addSetFiles(fileList) {
+      const files = Array.from(fileList || []);
+      let added = 0, rejected = 0;
+      for (const f of files) {
+        if (!(isPdfFile(f) || isImageFile(f))) { rejected++; continue; }
+        if (userSetFiles.some(x => x.name === f.name && x.size === f.size)) continue;
+        userSetFiles.push(f); added++;
+      }
+      renderSetFiles();
+      if ($('#setStatus')) {
+        $('#setStatus').textContent = `${userSetFiles.length} file(s) ready` +
+          (added ? ` · added ${added}` : '') + (rejected ? ` · skipped ${rejected} non-PDF/image file(s)` : '') +
+          '. PDFs are OCR\'d up to the page limit; the VLM sees page one.';
+      }
+    }
+
+    function renderUserSetResults(rows) {
+      const host = $('#setResults');
+      if (!host) return;
+      const pct = v => v == null ? '—' : (v * 100).toFixed(1) + '%';
+      const cls = v => v == null ? '' : v >= 0.9 ? 'score-pass' : v > 0 ? 'score-partial' : 'score-fail';
+      host.innerHTML = `<div class="table-container"><table>
+        <thead><tr><th>File</th><th>Pages</th><th>OCR</th><th>Gate</th><th>Score</th><th>Outcome</th></tr></thead>
+        <tbody>${rows.map(r => `<tr><td><b>${escHTML(r.name)}</b></td><td>${r.rendered}/${r.totalPages}</td>
+          <td>${r.ocr.confidence == null ? '—' : Math.round(r.ocr.confidence) + '%'}</td>
+          <td title="${escHTML(r.gate.reason)}">${r.gate.action === 'stop' ? '⛔' : (r.gate.code === 'partial_evidence' ? '⚠️' : '✅')} ${escHTML(r.gate.code)} · ${Math.round((r.gate.coverage ? r.gate.coverage.ratio : 0) * 100)}%</td>
+          <td class="${cls(r.score)}">${pct(r.score)}</td><td>${escHTML(r.outcome)}</td></tr>`).join('')}</tbody></table></div>` +
+        rows.map(r => `<details><summary>${escHTML(r.name)} — ${escHTML(r.gate.reason)}</summary>
+          <p class="hint" style="margin:0.3rem 0;">OCR ${r.ocr.confidence == null ? '—' : Math.round(r.ocr.confidence) + '%'} · ${r.ocr.pages} page(s) · ${r.ocr.passes} OCR pass(es)${r.expected ? ' · golden supplied' : ''}${r.gate.action === 'stop' ? ' · stopped before model' : ''}</p>
+          <pre>${escHTML(JSON.stringify(r.draft, null, 2))}</pre>
+          ${r.fields && r.fields.length ? `<p class="hint" style="margin:0.3rem 0;">${r.fields.filter(f => !f.ok).map(f => escHTML(f.path) + ' missed').join(' · ') || 'all expected fields match'}</p>` : ''}
+          ${r.trace ? `<pre>${escHTML(r.trace)}</pre>` : ''}
+        </details>`).join('');
+    }
+
+    function downloadUserSet() {
+      if (!userSetRows.length) return;
+      const payload = JSON.stringify({ at: new Date().toISOString(), model: $('#setModel') ? $('#setModel').value : null, rows: userSetRows }, null, 2);
+      const blob = new Blob([payload], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `user-document-set-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+
+    async function runUserSet(opts = {}) {
+      if (!userSetFiles.length) { $('#setStatus').textContent = 'Add at least one PDF or image first.'; return; }
+      const ocrOnly = !!opts.ocrOnly;
+      const status = $('#setStatus');
+      let settings, expectedMap;
+      try { settings = readExtractSettings(); expectedMap = parseSetExpected(); }
+      catch (e) { status.textContent = e.message; return; }
+      const model = ocrOnly ? null : MODELS.find(m => m.id === $('#setModel').value);
+      if (!ocrOnly && !model) { status.textContent = 'No vision model selected.'; return; }
+      const maxPages = Math.max(1, Math.min(10, parseInt($('#setMaxPages').value, 10) || 5));
+      const card = corpusCard(status);
+      const buttons = ['#setRun', '#setOcrRun', '#setClear'].map(s => $(s));
+      buttons.forEach(b => { if (b) b.disabled = true; });
+      const prev = { blob: visionBlob, image: visionImage, name: visionImageName };
+      userSetRows = [];
+      $('#setResults').innerHTML = '';
+      try {
+        for (let i = 0; i < userSetFiles.length; i++) {
+          const file = userSetFiles[i];
+          status.textContent = `File ${i + 1}/${userSetFiles.length} — ${file.name} · rendering…`;
+          const doc = await pagesForFile(file, maxPages);
+          status.textContent = `File ${i + 1}/${userSetFiles.length} — ${file.name} · OCR…`;
+          const ocr = await ocrSetPages(doc.pages, settings.lang, card, result => {
+            const c = extractOcrCandidates(result.text, settings.schema);
+            const seed = extractGroundDraft({}, c, settings.schema).draft;
+            const cov = extractRequiredCoverage(seed, c, settings.schema);
+            return cov.ratio > EXTRACT_QUALITY_GATE.coverageStop && cov.ratio < EXTRACT_QUALITY_GATE.coveragePartial;
+          });
+          const candidates = extractOcrCandidates(ocr.text, settings.schema);
+          const seeded = extractGroundDraft({}, candidates, settings.schema);
+          const coverage = extractRequiredCoverage(seeded.draft, candidates, settings.schema);
+          const gate = extractQualityGate({ ocrConfidence: ocr.confidence, draft: seeded.draft, candidates, schema: settings.schema, ocrPasses: ocr.passes });
+          const expected = expectedMap[file.name] || expectedMap[file.name.replace(/\.pdf$/i, '')] || null;
+          let draft = seeded.draft, score = expected ? extractScore(draft, expected) : null;
+          let outcome = gate.action === 'stop' ? 'source gate' : 'review';
+          let trace = '', fields = expected ? extractFieldReport(draft, expected) : [];
+          if (!ocrOnly && gate.action !== 'stop') {
+            visionBlob = doc.pages[0].blob;
+            visionImage = await (await getTf()).RawImage.fromBlob(visionBlob);
+            visionImageName = `${file.name} · page 1`;
+            const out = await runExtractionHarness(model, card, {
+              schema: settings.schema, schemaText: settings.schemaText, expected,
+              maxPasses: settings.maxPasses, mathRule: settings.mathRule, mathSpec: settings.mathSpec,
+              lang: settings.lang, ocrResult: ocr, ocrPasses: ocr.passes,
+            }, Math.max(200, parseInt($('#maxTokens').value, 10) || 1200));
+            const h = out.harness || {};
+            draft = h.finalDraft || draft;
+            score = out.scores && out.scores[0] ? out.scores[0].score : score;
+            outcome = h.outcome || 'review';
+            trace = h.trace || '';
+            fields = h.fields || fields;
+          }
+          userSetRows.push({ name: file.name, totalPages: doc.totalPages, rendered: doc.rendered,
+            ocr, gate, coverage, expected, draft, score, outcome, fields, trace,
+            note: doc.totalPages > doc.rendered ? `first ${doc.rendered} of ${doc.totalPages} pages` : '' });
+          renderUserSetResults(userSetRows);
+        }
+        const gated = userSetRows.filter(r => r.gate.action === 'stop').length;
+        status.textContent = `Set complete — ${userSetRows.length} file(s)` + (gated ? `, ${gated} stopped by the source gate` : '') + '.';
+        $('#setDownload').disabled = false;
+        window.__lastUserSet = { at: new Date().toISOString(), model: model ? model.id : 'ocr-only', rows: userSetRows };
+      } catch (e) {
+        status.textContent = 'Set failed: ' + e.message;
+        log(`✖ User document set — ${e.message}`, 'err');
+      } finally {
+        visionBlob = prev.blob; visionImage = prev.image; visionImageName = prev.name;
+        buttons.forEach(b => { if (b) b.disabled = false; });
+      }
+    }
+
+    function fillSetModels() {
+      const sel = $('#setModel');
+      if (!sel) return;
+      const models = MODELS.filter(m => (m.modes || []).includes('vision') && engineAvailable(m));
+      sel.innerHTML = models.map(m => `<option value="${m.id}">${escHTML(m.label)} · ${escHTML(m.size)}</option>`).join('');
+      const preferred = models.find(m => m.id === 'vl-smolvlm-500m') || models[0];
+      if (preferred) sel.value = preferred.id;
     }
 
     window.__extractionLab = {
@@ -6458,8 +6880,20 @@ tide tables still matter to the handful of boats that moor at the quay.
     // The extraction harness has its own drop zone but shares the one decoded
     // image, so the same document feeds both the Vision panel and the harness.
     async function onDocFile(file) {
+      if (file && isPdfFile(file)) {
+        setDropName($('#docDropName'), `${file.name} · rendering page 1…`, true);
+        try {
+          const doc = await renderPdfPages(file, 1);
+          const pageFile = new File([doc.pages[0].blob], file.name.replace(/\.pdf$/i, '') + ' · page 1.png', { type: 'image/png' });
+          setDropName($('#docDropName'), `${file.name} · page 1/${doc.totalPages} · ${(file.size / 1024).toFixed(0)} KB`, true);
+          await loadVisionImage(pageFile);
+        } catch (e) {
+          setDropName($('#docDropName'), 'PDF could not be opened: ' + e.message, false);
+        }
+        return;
+      }
       setDropName($('#docDropName'),
-        file ? `${file.name} · ${(file.size / 1024).toFixed(0)} KB` : 'PNG · JPEG · WebP — OCR runs in a worker, on-device', !!file);
+        file ? `${file.name} · ${(file.size / 1024).toFixed(0)} KB` : 'PNG · JPEG · WebP · PDF — OCR runs in a worker, on-device', !!file);
       await loadVisionImage(file);
     }
     setupDropzone('#docDrop', '#docInput', onDocFile);
@@ -6468,6 +6902,32 @@ tide tables still matter to the handful of boats that moor at the quay.
     $('#corpusOcrRun').onclick = () => runCorpusOcrOnly();
     $('#corpusDownload').onclick = downloadLastCorpus;
     fillCorpusModels();
+
+    // Multi-file set: its own drop zone because the shared one takes one file.
+    const setZone = $('#setDrop'), setInput = $('#setInput');
+    if (setInput) setInput.addEventListener('change', () => { addSetFiles(setInput.files); setInput.value = ''; });
+    if (setZone) {
+      ['dragenter', 'dragover'].forEach(ev => setZone.addEventListener(ev, e => {
+        e.preventDefault(); e.stopPropagation(); setZone.classList.add('dragover');
+      }));
+      ['dragleave', 'dragend'].forEach(ev => setZone.addEventListener(ev, e => {
+        e.preventDefault(); e.stopPropagation();
+        if (!setZone.contains(e.relatedTarget)) setZone.classList.remove('dragover');
+      }));
+      setZone.addEventListener('drop', e => {
+        e.preventDefault(); e.stopPropagation(); setZone.classList.remove('dragover');
+        addSetFiles(e.dataTransfer && e.dataTransfer.files);
+      });
+    }
+    if ($('#setRun')) $('#setRun').onclick = () => runUserSet({});
+    if ($('#setOcrRun')) $('#setOcrRun').onclick = () => runUserSet({ ocrOnly: true });
+    if ($('#setClear')) $('#setClear').onclick = () => {
+      userSetFiles = []; userSetRows = []; $('#setResults').innerHTML = ''; $('#setDownload').disabled = true;
+      if ($('#setInput')) $('#setInput').value = '';
+      renderSetFiles(); $('#setStatus').textContent = 'No files selected.';
+    };
+    if ($('#setDownload')) $('#setDownload').onclick = downloadUserSet;
+    fillSetModels();
 
     const FILE_DEFAULT_LABEL = '.txt · .md · .csv · .json · .html · .js · .css · max ~20 KB';
     setupDropzone('#fileDrop', '#fileInput', file => {

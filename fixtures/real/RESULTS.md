@@ -21,6 +21,11 @@ the limits of the approach are in [`history.md`](../../history.md).
 coverage gates. It does **not** compare the values with the document; the field score is the accuracy
 measure. A document can be verified with wrong values (see the judgment note below).
 
+With the source-quality gate applied, 11 and 17 stop before the model draft (11 is red-ink at 300 DPI;
+17 is a low-quality redacted scan). The 21 resolvable documents score **93.7% mean, 95/102 fields**, while
+the raw 86.7% remains the headline. The gate and its calibration are documented in
+[`ocr-quality-gate.html`](../../ocr-quality-gate.html) and [`history.md`](../../history.md).
+
 The first-shot run is the honest baseline: the twenty-three documents were captured and run once,
 then the failures were used to change the grounding layer. The first eleven were seen during round 1;
 the twelve new documents were unseen for their first shot and only then used for tuning.

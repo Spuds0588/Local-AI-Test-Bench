@@ -207,7 +207,7 @@ check('extraction shape is registered', 'extract' in SHAPES);
 let EX = null;
 try {
   const exSrc = html.slice(exStart + '/* EXTRACT_BLOCK_START */'.length, exEnd);
-  EX = new Function(`${exSrc}\nreturn { EXTRACT_DEFAULT_SCHEMA, EXTRACT_MIN_AUDIT, EXTRACT_MAX_PATCHES, EXTRACT_DEFAULT_MATH,\n  EXTRACT_FIELD_ALIASES, extractValidate, extractMathRule, extractApplyPatches, extractNextStep, extractCanonical, extractHash,\n  extractOcrCandidates, extractGroundDraft, extractEvidenceVerdict, extractOutputTemplate,\n  extractMoneyValue, extractIsoDate, extractLabelValue, extractLocaleHint, extractFieldReport };`)();
+  EX = new Function(`${exSrc}\nreturn { EXTRACT_DEFAULT_SCHEMA, EXTRACT_MIN_AUDIT, EXTRACT_MAX_PATCHES, EXTRACT_DEFAULT_MATH,\n  EXTRACT_FIELD_ALIASES, EXTRACT_QUALITY_GATE, extractQualityGate, extractRequiredCoverage,\n  extractValidate, extractMathRule, extractApplyPatches, extractNextStep, extractCanonical, extractHash,\n  extractOcrCandidates, extractGroundDraft, extractEvidenceVerdict, extractOutputTemplate,\n  extractMoneyValue, extractIsoDate, extractLabelValue, extractLocaleHint, extractFieldReport };`)();
   check('extraction helper block evaluates', true);
 } catch (e) { check('extraction helper block evaluates', false, e.message); }
 if (EX) {
@@ -241,6 +241,19 @@ if (EX) {
   check('grounding replaces a misread total with the OCR value',
     anchored.draft.total === 108 &&
     anchored.applied.some(a => a.field === 'total' && a.from === 100), JSON.stringify(anchored));
+  const gateSchema = { type: 'object', required: ['a', 'b', 'c', 'd'], properties: {} };
+  const gateCands = n => Array.from({ length: n }, (_, i) => ({ field: ['a', 'b', 'c', 'd'][i], value: 'x' }));
+  check('source gate stops at half coverage',
+    EX.extractQualityGate({ ocrConfidence: 90, schema: gateSchema, draft: {}, candidates: gateCands(2) }).action === 'stop');
+  check('source gate lets low confidence through when every field is evidenced',
+    EX.extractQualityGate({ ocrConfidence: 60, schema: gateSchema, draft: {}, candidates: gateCands(4) }).action === 'proceed');
+  check('source gate asks for one OCR retry when confidence and coverage are both low',
+    EX.extractQualityGate({ ocrConfidence: 68, draft: {}, candidates: gateCands(3),
+      schema: { type: 'object', required: ['a','b','c','d','e'], properties: {} }, ocrPasses: 1 }).action === 'retry_ocr');
+  check('user document set accepts multiple PDFs and images',
+    /id="setInput"[^>]*multiple/.test(html) && /id="setInput"[^>]*\.pdf/.test(html));
+  check('source-quality gate explainer is committed and linked',
+    fs.existsSync(path.join(root, 'ocr-quality-gate.html')) && html.includes('ocr-quality-gate.html'));
   const bareText = 'BLUEBIRD BAKERY\n3 Orchard Lane, Salem OR 97301\n#4471\nMar 14, 2026\n' +
     'Sourdough loaf 6.50\nMorning buns 12.00\n18.50\n1.60\n$20.10';
   const bareCands = EX.extractOcrCandidates(bareText, schema);

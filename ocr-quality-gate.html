@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Source-quality gate — Local SLM Test Bench</title>
+<style>
+  :root {
+    --bg: #1e1e2e; --surface: #252537; --surface2: #2d2d42; --border: #45475a;
+    --text: #cdd6f4; --muted: #a6adc8; --accent: #89b4fa; --success: #a6e3a1;
+    --warn: #f9e2af; --danger: #f38ba8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 2rem 1.25rem 4rem; background: var(--bg); color: var(--text);
+    font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 1.7rem; margin: 0 0 0.35rem; }
+  h2 { font-size: 1.2rem; margin: 2rem 0 0.6rem; border-bottom: 1px solid var(--border); padding-bottom: 0.35rem; }
+  h3 { font-size: 1rem; margin: 1.3rem 0 0.4rem; }
+  p, li { color: var(--text); }
+  .sub { color: var(--muted); margin: 0 0 1.4rem; }
+  a { color: var(--accent); }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.86em;
+    background: var(--surface2); padding: 0.08rem 0.3rem; border-radius: 4px; }
+  .callout { background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent);
+    border-radius: 7px; padding: 0.8rem 1rem; margin: 1rem 0; }
+  .callout.warn { border-left-color: var(--warn); }
+  .callout.good { border-left-color: var(--success); }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+  th, td { text-align: left; padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--surface2); color: var(--muted); white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .ok { color: var(--success); font-weight: 600; }
+  .stop { color: var(--warn); font-weight: 600; }
+  .bad { color: var(--danger); font-weight: 600; }
+  .flow { display: grid; gap: 0.55rem; margin: 1rem 0; }
+  .flow-step { display: grid; grid-template-columns: 7.5rem 1fr; gap: 0.8rem; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 7px; padding: 0.65rem 0.8rem; }
+  .flow-step b { color: var(--accent); font-size: 0.82rem; }
+  .small { color: var(--muted); font-size: 0.82rem; }
+  .back { display: inline-block; margin-bottom: 1.5rem; font-size: 0.88rem; }
+  footer { margin-top: 3rem; border-top: 1px solid var(--border); padding-top: 1rem; color: var(--muted); font-size: 0.8rem; }
+  @media (max-width: 640px) { .flow-step { grid-template-columns: 1fr; gap: 0.15rem; } }
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="index.html">← Back to the bench</a>
+  <h1>Source-quality gate</h1>
+  <p class="sub">Why the document harness stops on some scans, and what “not enough source” means here.</p>
+
+  <p>The extraction harness is an OCR → vision-model draft → verify/patch loop. A bad copy — red ink that
+  Tesseract cannot see, a 55%-confidence scan, a page whose lender block was never captured — can keep the
+  loop busy without ever producing better evidence. The gate stops that. It is not a quality score for the
+  document; it is a budget decision: <b>spend another pass only when the source contains something a pass
+  could recover.</b></p>
+
+  <div class="callout">
+    <b>The rule in one sentence:</b> stop when half or fewer of the required fields have any evidence in the
+    OCR text, and never retry a field that has no candidate at all. OCR confidence is a retry trigger, not a
+    verdict on its own.
+  </div>
+
+  <h2>Why not a DPI threshold?</h2>
+  <p>Pixel density is a poor proxy for legibility, and this corpus shows it directly. The only 0% document is
+  a <b>250 DPI</b> scan — higher than many 100% documents at 200 DPI. The 25% judgment is <b>300 DPI</b>; its
+  parties and amount are red ink, which plain Tesseract does not see. Conversely, two synthetic degraded
+  scans read at only 60% and 62% OCR confidence and still score <b>100%</b>, because every required field is
+  present and correctly anchored.</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Document</th><th class="num">OCR confidence</th><th class="num">Required fields evidenced</th><th class="num">Score</th><th>Gate</th></tr></thead>
+      <tbody>
+        <tr><td>17 DD-214 (Air Force, redacted)</td><td class="num">55%</td><td class="num">0/2 required (0/3 scored)</td><td class="num">0%</td><td class="stop">stop — source unreadable</td></tr>
+        <tr><td>Synthetic 10 — degraded scan</td><td class="num">60%</td><td class="num">6/6</td><td class="num">100%</td><td class="ok">proceed — complete evidence</td></tr>
+        <tr><td>Synthetic 26 — degraded strong</td><td class="num">62%</td><td class="num">6/6</td><td class="num">100%</td><td class="ok">proceed — complete evidence</td></tr>
+        <tr><td>05 DD-214 (Virginia sample)</td><td class="num">74%</td><td class="num">4/4</td><td class="num">100%</td><td class="ok">proceed</td></tr>
+        <tr><td>01 Loan Estimate</td><td class="num">89%</td><td class="num">4/6</td><td class="num">66.7%</td><td class="ok">proceed — one verify pass max</td></tr>
+        <tr><td>21 CIBC statement</td><td class="num">89%</td><td class="num">4/5</td><td class="num">80%</td><td class="ok">proceed</td></tr>
+        <tr><td>11 Court judgment (red ink)</td><td class="num">90%</td><td class="num">2/4</td><td class="num">25%</td><td class="stop">stop — insufficient evidence</td></tr>
+        <tr><td>23 Federal judgment</td><td class="num">93%</td><td class="num">4/5</td><td class="num">80%</td><td class="ok">proceed</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>The gate, step by step</h2>
+  <div class="flow">
+    <div class="flow-step"><b>1 · OCR</b><div>Run Tesseract once on the uploaded page (or every rendered PDF page up to the page limit). Record the word-weighted mean confidence and the text.</div></div>
+    <div class="flow-step"><b>2 · Evidence</b><div>Run the deterministic label/shape reader over the OCR text. Count how many of the schema's required fields have a candidate or a grounded value. This is <code>coverage</code>.</div></div>
+    <div class="flow-step"><b>3 · Stop?</b><div>If coverage is <b>≤ 50%</b>, stop before the model draft: <code>insufficient_evidence</code> (or <code>source_unreadable</code> when OCR is also below 65%).</div></div>
+    <div class="flow-step"><b>4 · Retry?</b><div>If OCR is below 72% <b>and</b> coverage is below 75%, run one preprocessing pass (2× upscale, grayscale, contrast). Still below the bar after that? Stop. Never run a third OCR pass.</div></div>
+    <div class="flow-step"><b>5 · Proceed</b><div>If coverage is 50–75%, the model gets one verify pass. At 75% or more, the normal pass setting applies. Low confidence with complete coverage still proceeds — the evidence wins.</div></div>
+    <div class="flow-step"><b>6 · Field level</b><div>A field with no OCR candidate is reported missing, not retried. A field with a candidate that fails validation gets at most one JSON repair / patch attempt.</div></div>
+  </div>
+
+  <h3>Budget</h3>
+  <ul>
+    <li><b>2 OCR passes maximum</b>: the original plus one preprocessing retry.</li>
+    <li><b>1 initial model extraction</b>, plus <b>1 JSON repair</b> if the reply is unusable.</li>
+    <li><b>1 verify pass</b> when evidence is partial; the configured maximum otherwise.</li>
+    <li>When a gate stops, no model draft or verify pass is started for that document (the preview adapters may still finish loading, but they are not called).</li>
+  </ul>
+
+  <h2>Statuses you will see</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Code</th><th>Meaning</th><th>What to do</th></tr></thead>
+      <tbody>
+        <tr><td><code>ok</code></td><td>Strong evidence, normal loop.</td><td>Nothing — review the extracted values as usual.</td></tr>
+        <tr><td><code>partial_evidence</code></td><td>50–75% of required fields are evidenced.</td><td>One verify pass runs; missing fields are reported, not guessed.</td></tr>
+        <tr><td><code>low_confidence_complete</code></td><td>OCR mean is low (&lt;65%) but every required field is evidenced.</td><td>The draft proceeds. Trust the field anchors, not the page average.</td></tr>
+        <tr><td><code>low_confidence</code></td><td>Low OCR and incomplete coverage.</td><td>One preprocessing retry is attempted automatically.</td></tr>
+        <tr><td><code>insufficient_evidence</code></td><td>Half or fewer required fields have OCR evidence.</td><td>Provide a clearer copy or a page that contains the missing fields. Do not rerun the loop.</td></tr>
+        <tr><td><code>source_unreadable</code></td><td>Coverage is thin and OCR is below 65%, or confidence stayed low after the retry.</td><td>Re-scan at a higher quality (or fix the colour/redaction issue). The current copy cannot support the schema.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Testing your own documents</h2>
+  <p>The <b>Test your own document set</b> panel in the extraction step accepts several PDFs and images at
+  once. Everything stays in the browser: PDF pages are rasterized locally with pdf.js, OCR runs in a
+  Tesseract worker, and the vision model runs on-device.</p>
+  <ul>
+    <li>One schema applies to every file. You can optionally supply a <code>filename → golden JSON</code> map
+      to turn on field scoring.</li>
+    <li>PDFs are OCR'd across all pages, up to the page limit (default 5). The vision model receives page one;
+      multi-page fields are read from the combined OCR text.</li>
+    <li>Each row shows OCR confidence, gate code, required-field coverage, score (when a golden was supplied)
+      and the extracted JSON. The run can be downloaded as JSON.</li>
+    <li><b>OCR-only set</b> skips the model entirely. It is the fastest way to see whether the gate would stop
+      a file.</li>
+  </ul>
+
+  <h2>What it does to the committed corpus</h2>
+  <p>Report both numbers, never just the filtered one:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>View</th><th class="num">Documents</th><th class="num">Mean</th><th class="num">Fields</th></tr></thead>
+      <tbody>
+        <tr><td>Raw real-world corpus</td><td class="num">23</td><td class="num">86.7%</td><td class="num">96/109</td></tr>
+        <tr><td>After the source gate</td><td class="num">21</td><td class="num">93.7%</td><td class="num">95/102</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small">The two stopped documents are 17 (a heavily redacted, low-quality DD-214) and 11 (a
+  300 DPI judgment whose red-ink parties and amount are absent from OCR). The second is a pipeline-legibility
+  failure, not a low-resolution scan: a colour-channel preprocessing pass is the right next experiment for it,
+  and the gate reports it separately from a genuinely unreadable source.</p>
+
+  <div class="callout warn">
+    <b>Calibration is provisional.</b> The thresholds were chosen from 23 real documents and 40 synthetic
+    documents (109 and 279 fields). The 95% interval on 96/109 is roughly ±6 points, and confidence is
+    Tesseract-version-dependent. The strongest calibration is a resolution ladder: render clean pages at
+    300 → 100 DPI with blur/noise, find where field accuracy collapses, and set the boundary there. Revisit
+    the numbers when the OCR engine or preprocessing changes.
+  </div>
+
+  <div class="callout good">
+    <b>Design principle.</b> Absence is not a tuning problem. If the characters are not in the text layer,
+    another extraction pass will not create them. Spend one retry on a better image, then report the missing
+    field honestly.
+  </div>
+
+  <footer>
+    Related: <a href="index.html">the bench</a> ·
+    <a href="fixtures/real/RESULTS.md">real-corpus results</a> ·
+    <a href="history.md">accuracy history and limits</a>.
+    Thresholds live in <code>EXTRACT_QUALITY_GATE</code> in <code>index.html</code> and are exercised by
+    <code>npm test</code>.
+  </footer>
+</main>
+</body>
+</html>
