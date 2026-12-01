@@ -23,14 +23,18 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const corpus = path.join(root, 'fixtures', 'corpus');
-const capturesPath = path.join(corpus, 'captures.json');
 const args = process.argv.slice(2);
 const has = name => args.includes(`--${name}`);
 const opt = (name, fallback = null) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
+
+// `--corpus real` switches to the public-document set. Both corpora share the
+// manifest shape; only the directory and the per-document schemas differ.
+const corpusName = opt('corpus', 'synthetic');
+const corpus = path.join(root, 'fixtures', corpusName === 'real' ? 'real' : 'corpus');
+const capturesPath = path.join(corpus, 'captures.json');
 
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const manifest = JSON.parse(fs.readFileSync(path.join(corpus, 'manifest.json'), 'utf8'));
@@ -102,16 +106,21 @@ async function capture() {
 
 function evaluate(X, doc, capture) {
   const text = capture.text || '';
-  const candidates = X.extractOcrCandidates(text, manifest.schema);
-  const seeded = X.extractGroundDraft({}, candidates, manifest.schema);
+  // Real-world documents carry their own schema; synthetic ones share the
+  // corpus schema. `doc.math === null` disables the arithmetic gate.
+  const schema = doc.schema || manifest.schema;
+  const mathSpec = doc.math !== undefined ? doc.math : manifest.math;
+  const math = mathSpec ? X.extractMathRule(mathSpec) : null;
+  const candidates = X.extractOcrCandidates(text, schema);
+  const seeded = X.extractGroundDraft({}, candidates, schema);
   const draft = seeded.draft;
-  const checks = X.extractValidate(draft, manifest.schema, X.extractMathRule('subtotal, tax, total'));
+  const checks = X.extractValidate(draft, schema, math);
   const locale = X.extractLocaleHint ? X.extractLocaleHint(text) : null;
   const grounding = X.extractGrounding
-    ? X.extractGrounding(draft, text, manifest.schema, { locale, candidates })
+    ? X.extractGrounding(draft, text, schema, { locale, candidates })
     : [];
   const evidence = X.extractEvidenceVerdict({
-    draft, schema: manifest.schema, checks, candidates, grounding,
+    draft, schema, checks, candidates, grounding,
     ocrConfidence: capture.confidence,
   });
   const score = X.extractScore(draft, doc.expected);
@@ -161,7 +170,7 @@ function summary(rows, label) {
   for (const r of rows) {
     (bySplit[r.split] ||= []).push(r);
   }
-  console.log(`\n${label}: ${rows.length} document(s) · mean ${mean == null ? '—' : (mean * 100).toFixed(1) + '%'} · ` +
+  console.log(`\n${label}: ${rows.length} document(s) · ${manifest.name} · mean ${mean == null ? '—' : (mean * 100).toFixed(1) + '%'} · ` +
     `≥90% ${pass}/${scored.length} · verified ${verified}/${rows.length}`);
   for (const [split, list] of Object.entries(bySplit)) {
     const s = list.filter(r => r.score != null);

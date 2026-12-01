@@ -207,7 +207,7 @@ check('extraction shape is registered', 'extract' in SHAPES);
 let EX = null;
 try {
   const exSrc = html.slice(exStart + '/* EXTRACT_BLOCK_START */'.length, exEnd);
-  EX = new Function(`${exSrc}\nreturn { EXTRACT_DEFAULT_SCHEMA, EXTRACT_MIN_AUDIT, EXTRACT_MAX_PATCHES, EXTRACT_DEFAULT_MATH,\n  extractValidate, extractMathRule, extractApplyPatches, extractNextStep, extractCanonical, extractHash,\n  extractOcrCandidates, extractGroundDraft, extractEvidenceVerdict, extractOutputTemplate,\n  extractMoneyValue, extractIsoDate, extractLabelValue, extractLocaleHint, extractFieldReport };`)();
+  EX = new Function(`${exSrc}\nreturn { EXTRACT_DEFAULT_SCHEMA, EXTRACT_MIN_AUDIT, EXTRACT_MAX_PATCHES, EXTRACT_DEFAULT_MATH,\n  EXTRACT_FIELD_ALIASES, extractValidate, extractMathRule, extractApplyPatches, extractNextStep, extractCanonical, extractHash,\n  extractOcrCandidates, extractGroundDraft, extractEvidenceVerdict, extractOutputTemplate,\n  extractMoneyValue, extractIsoDate, extractLabelValue, extractLocaleHint, extractFieldReport };`)();
   check('extraction helper block evaluates', true);
 } catch (e) { check('extraction helper block evaluates', false, e.message); }
 if (EX) {
@@ -303,6 +303,45 @@ if (EX) {
       man.documents.every(d => d.expected && typeof d.expected === 'object'));
   }
   check('the corpus generator is committed', fs.existsSync(path.join(root, 'tools/gen-extraction-corpus.py')));
+
+  // ---- 4f. Real-world corpus ------------------------------------------------
+  // Public documents carry a schema per document class. Every golden leaf must
+  // be declared, every required field must be scored, and every field must have
+  // a printed-label alias so the deterministic layer can read it.
+  console.log('\nReal-world document corpus');
+  const realManifestPath = path.join(root, 'fixtures/real/manifest.json');
+  check('the real-world manifest is committed', fs.existsSync(realManifestPath));
+  if (fs.existsSync(realManifestPath)) {
+    const real = JSON.parse(fs.readFileSync(realManifestPath, 'utf8'));
+    check('the real-world corpus has at least 10 documents', real.documents.length >= 10, String(real.documents.length));
+    check('every real document has its own schema and golden',
+      real.documents.every(d => d.schema && d.schema.type === 'object' && d.expected && typeof d.expected === 'object'));
+    check('every real document image is committed',
+      real.documents.every(d => fs.existsSync(path.join(root, 'fixtures/real', d.file))));
+    const classes = new Set(real.documents.map(d => d.class));
+    for (const wanted of ['mortgage_disclosure', 'mortgage_servicing', 'title_commitment', 'military_discharge',
+      'payroll', 'bank_statement', 'benefit_letter', 'court_judgment']) {
+      check(`the real corpus covers ${wanted}`, classes.has(wanted));
+    }
+    const leaves = []
+    let malformed = 0;
+    for (const doc of real.documents) {
+      const props = Object.keys(doc.schema.properties || {});
+      const required = doc.schema.required || [];
+      if (!required.length || required.some(f => !props.includes(f))) malformed++;
+      if (Object.keys(doc.expected).some(f => !props.includes(f))) malformed++;
+      if (required.some(f => !(f in doc.expected))) malformed++;
+      leaves.push(...Object.keys(doc.expected));
+    }
+    check('every real document schema and golden agree', malformed === 0, `${malformed} problem(s)`);
+    check('the real corpus scores at least 50 fields', leaves.length >= 50, String(leaves.length));
+    const aliasFields = new Set(Object.keys(EX.EXTRACT_FIELD_ALIASES));
+    const missingAlias = [...new Set(leaves)].filter(f => !aliasFields.has(f));
+    check('every real-world field has a printed-label alias', missingAlias.length === 0, missingAlias.join(', '));
+    check('the real corpus keeps redacted values out of the goldens',
+      !JSON.stringify(real.documents).includes('123-45-6789'));
+  }
+  check('the real-document fetch/render tool is committed', fs.existsSync(path.join(root, 'tools/fetch-real-docs.py')));
   check('the offline corpus replay is committed', fs.existsSync(path.join(root, 'tools/extraction-replay.mjs')));
   check('the corpus runner is wired into the bench',
     /Run extraction corpus/.test(html) && /window\.__lastCorpus/.test(html) &&

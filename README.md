@@ -290,6 +290,30 @@ This is the tuning loop: deterministic changes can be measured in seconds, then 
 browser harness. The captures include OCR text and confidence, so a failed field can be traced to the
 characters Tesseract actually saw rather than to the model.
 
+### Real-world corpus (11 public documents)
+
+`fixtures/real/` adds eleven documents the project did not generate: a CFPB Loan Estimate, Closing
+Disclosure and periodic mortgage statement, an ALTA title commitment, a DD-214, two pay stubs, UK and
+US bank statements, an SSA award letter and a California writ of execution. Each document has its own
+schema in `fixtures/real/manifest.json` (50 golden fields, 3 `dev` / 8 `heldout`) and its provenance
+in `fixtures/real/sources.json`.
+
+Measured 2026-12-01: **28.8% mean first shot** (16/50 fields) → **90.2% mean** (45/50 fields, 9/11
+documents ≥90%, 9/11 verified). The eight held-out documents score 90.6% mean, 31/36 fields. The
+remaining misses are OCR limits rather than rule gaps: a printed `4%` that Tesseract reads as `49%`,
+and a court form whose party names and amount are printed in red ink and never reach the OCR text.
+The full table, the eight grounding changes this corpus drove, and the limits of an eleven-document
+sample are in `fixtures/real/RESULTS.md`.
+
+```bash
+npm run corpus:real           # score the deterministic layer on the real documents
+npm run corpus:real:capture   # recapture OCR into fixtures/real/captures.json
+python3 tools/fetch-real-docs.py --check   # verify committed PNGs against the locked sources
+```
+
+The corpus selector in step 1 switches the bench between the synthetic 40 and the real 11; the full
+harness and the OCR-only sweep both honour it.
+
 ## Context sweep (the prefill wall)
 
 The single most misleading number in local-AI benchmarking is decode speed: a model can still rattle off
@@ -487,9 +511,11 @@ tools/check-static.mjs    Static validation of index.html (syntax, DOM, registry
 tools/test-scoring.mjs    Unit tests for the evaluation scoring functions
 tools/test-extraction.mjs Unit tests for the extraction harness (schema checks, patches, loop guards)
 tools/extraction-replay.mjs Offline OCR-grounding replay over committed corpus captures
+tools/fetch-real-docs.py  Downloads, renders and locks the real-world corpus sources
 tools/test-vision.mjs     Smoke test: downloads + runs real VLMs on a fixture image
 tools/lib/vision-request.mjs  Shared vision prompt/processor logic (mirrors adapterVision)
 fixtures/corpus/captures.json  Committed Tesseract OCR captures for the offline replay
+fixtures/real/            11 public real-world documents, per-document schemas, captures and results
 vendor/needle/            Needle 2 engine (needle.js/needle.wasm) + weights (needle2.cact)
                           Vendored so the bench works without hitting HF for Needle 2.
                           Apache-2.0 © Cactus Compute — see vendor/needle/LICENSE

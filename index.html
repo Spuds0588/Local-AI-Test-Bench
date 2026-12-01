@@ -439,6 +439,12 @@
           </label>
           <div class="extract-fields" style="border-top:1px solid var(--border); padding-top:0.7rem;">
             <label>Accuracy corpus
+              <select id="corpusSet" style="min-width:170px">
+                <option value="synthetic">Synthetic (40)</option>
+                <option value="real">Real-world (11)</option>
+              </select>
+            </label>
+            <label>Model
               <select id="corpusModel" style="min-width:220px"></select>
             </label>
             <button type="button" id="corpusRun" class="btn-small btn-secondary">📊 Run extraction corpus</button>
@@ -1268,6 +1274,51 @@ tide tables still matter to the handful of boats that moor at the quay.
                        'total amount', 'total credit', 'gesamtbetrag', 'gesamt', 'summe',
                        'total ttc', 'montant total', 'totale', 'totaal', 'total', 'amount'],
       currency:       ['currency', 'waehrung', 'devise'],
+
+      /* Mortgage, payroll, banking, benefit and court records. These are the
+         field names real document pipelines ask for; keeping them in the same
+         alias table means every class reads printed labels the same way. */
+      document_date:  ['date issued', 'date of issue', 'document date', 'date of letter', 'letter date',
+                       'notice date', 'statement date', 'date'],
+      party_name:     ['borrower', 'applicant', 'member name', 'veteran name', 'claimant'],
+      lender:         ['lender', 'creditor', 'mortgagee', 'issuing lender'],
+      loan_id:        ['loan id', 'loan number', 'loan no', 'loan #', 'loan'],
+      loan_amount:    ['loan amount', 'original loan amount', 'principal amount', 'amount financed'],
+      interest_rate:  ['interest rate', 'note rate', 'apr', 'annual percentage rate'],
+      monthly_payment:['monthly principal & interest', 'monthly principal and interest', 'principal & interest',
+                       'regular monthly payment', 'monthly payment', 'estimated total monthly payment'],
+      closing_costs:  ['total closing costs', 'estimated closing costs', 'closing costs', 'cash to close'],
+      account_number: ['account number', 'account no', 'account #', 'acct no', 'acct #', 'account'],
+      account_holder: ['account holder', 'account name', 'account owner', 'customer name'],
+      statement_date: ['statement date', 'statement period ending', 'as of'],
+      principal_balance: ['unpaid principal balance', 'outstanding principal', 'principal balance',
+                          'current principal balance'],
+      amount_due:     ['total amount due', 'amount due', 'amount now due', 'payment due'],
+      due_date:       ['payment due date', 'due date', 'due by'],
+      opening_balance:['beginning balance', 'opening balance', 'balance forward', 'previous balance'],
+      closing_balance:['ending balance', 'closing balance', 'new balance'],
+      employer:       ['employer name', 'employer'],
+      employee_name:  ['employee name', 'name of employee', 'employee'],
+      ssn:            ['social security number', 'social security no', 'social security #', 'ssn'],
+      pay_date:       ['pay date', 'advice date', 'check date', 'cheque date'],
+      gross_pay:      ['gross earnings', 'total gross', 'gross pay', 'gross wages', 'total earnings'],
+      net_pay:        ['net earnings', 'net pay', 'take home pay', 'net amount'],
+      title_company:  ['title insurance company', 'title company', 'issued by', 'underwritten by'],
+      effective_date: ['effective date', 'effective'],
+      proposed_insured: ['proposed insured'],
+      vested_owner:   ['vested in'],
+      branch:         ['department, component and branch', 'branch'],
+      separation_date:['separation date this period', 'separation date', 'date separated'],
+      station:        ['station where separated', 'last duty station', 'station'],
+      character_of_service: ['character of service'],
+      agency:         ['agency'],
+      reference_number: ['bnc#', 'bnc', 'reference number', 'reference no', 'ref no',
+                         'claim number', 'claim no'],
+      disability_onset_date: ['date became disabled', 'disability onset date', 'onset date'],
+      court:          ['court'],
+      creditor_name:  ['original judgment creditor', 'judgment creditor', 'plaintiff', 'creditor'],
+      debtor_name:    ['judgment debtor', 'defendant', 'debtor'],
+      judgment_amount:['total judgment', 'judgment amount', 'amount of judgment'],
     };
 
     /* Totals-adjacent lines that must never become the total: a previous
@@ -1291,10 +1342,18 @@ tide tables still matter to the handful of boats that moor at the quay.
         const a = String(alias || '').toLowerCase();
         if (!a) return;
         const i = low.indexOf(a);
-        if (i === -1 || i > 3) return;
+        if (i === -1 || i > 12) return;
+        // "COURTHOUSE" starts with "court", but it is not the court label.
+        const after = low[i + a.length] || '';
+        if (after && /[a-z0-9]/.test(after)) return;
         const before = low.slice(0, i);
-        if (before && !/^[\s•*\-–—]+$/.test(before)) return;
-        const rest = String(line).slice(i + a.length).replace(/^[\s:.#|=\-–—]+/, '').trim();
+        // Real forms number their labels ("2. DEPARTMENT…", "24. CHARACTER…",
+        // "b. STATION…"). A form-item prefix is part of the form, not a value.
+        if (before && !/^[\s•*\-–—]+$/.test(before) && !/^\s*(?:\d{1,3}[a-z]?|[A-Za-z]|[^\w\s]{1,3})[.)]\s*$/.test(before)) return;
+        // A parenthetical after the label is a form instruction, not a value:
+        // "CHARACTER OF SERVICE (Include upgrades)" still reads the next line.
+        const rest = String(line).slice(i + a.length).replace(/^[\s:.#|=\-–—]+/, '')
+          .replace(/^\([^)]*\)\s*/, '').trim();
         if (!best || a.length > best.alias.length) best = { alias: a, rest };
       });
       return best;
@@ -1316,43 +1375,119 @@ tide tables still matter to the handful of boats that moor at the quay.
     /* Read one field from a label line, then from the next two lines. The
        second path covers label-above-value layouts without guessing: the
        next line must parse as the field's own shape. */
-    function extractLabelValue(lines, index, field, spec, locale) {
+    function extractLabelValue(lines, index, field, spec, locale, loose) {
       const aliases = EXTRACT_FIELD_ALIASES[field] || [String(field).replace(/[_-]+/g, ' ').toLowerCase()];
       const kind = spec && (spec.type || (spec.properties ? 'object' : (spec.items ? 'array' : null)));
       const isDate = /date/i.test(field) ||
         (spec && typeof spec.pattern === 'string' && spec.pattern.indexOf('\\d{4}') !== -1);
+      // "account_holder" contains "account" but is a name, not an identifier.
+      const isIdField = /(?:number|no|id|code|reference|ssn|account)/i.test(field) &&
+        !/(?:holder|owner|name)/i.test(field);
       const line = lines[index];
-      const hit = extractLabelRest(line, aliases);
+      // Printed forms merge adjacent columns into one OCR line, so a label is
+      // not always at the start ("Activity … - Account #12345678"). Loose mode
+      // is only used for record schemas, never for the invoice schema.
+      const hit = extractLabelRest(line, aliases) || (loose ? extractLooseRest(line, aliases) : null);
       if (!hit) return null;
       const parse = (text, source, strict) => {
         if (!text) return null;
         if (kind === 'number' || kind === 'integer') {
-          const n = extractLastMoney(text);
+          // Rates are printed as percentages, not money ("Interest Rate 3.875%").
+          if (/rate|interest|apr|percent|yield/i.test(field) || (spec && spec.format === 'percent')) {
+            const p = extractPercent(text);
+            if (p != null) return { value: p, source };
+          }
+          // OCR merges table columns, so the value is the first amount after
+          // the label, not the right-most one. A schema can ask for the last
+          // amount when its layout puts the value in the final column.
+          const preferLast = spec && spec.pick === 'last';
+          let n = preferLast ? extractLastMoney(text) : extractFirstMoney(text);
+          if (n == null) n = preferLast ? extractFirstMoney(text) : extractLastMoney(text);
           return n == null ? null : { value: n, source };
         }
         if (isDate) {
           const d = extractIsoDate(text, { locale }) || extractIsoDate(line, { locale });
           return d ? { value: d, source } : null;
         }
-        if (/(number|no|id|code|reference)/i.test(field)) {
+        // Fields with a controlled vocabulary are normalised from whatever the
+        // merged cell contains: a DD-214 row can OCR as
+        // "RELEASE PROM ACTIVE DUTY HONORABLE" for the character-of-service box.
+        if (field === 'character_of_service') {
+          const m = String(text).match(/\b(HONORABLE|GENERAL|OTHER THAN HONORABLE|BAD CONDUCT|DISHONORABLE|ENTRY LEVEL SEPARATION)\b/i);
+          return m ? { value: m[1].toUpperCase(), source } : null;
+        }
+        if (field === 'branch') {
+          const m = String(text).match(/\b(ARMY|NAVY|AIR FORCE|MARINE CORPS|COAST GUARD|SPACE FORCE)\s*\/\s*([A-Z][A-Z ]{1,20})\b/);
+          return m ? { value: `${m[1]}/${m[2].trim()}`, source } : null;
+        }
+        if (field === 'station') {
+          const m = String(text).match(/\b(?:FORT|BASE|CAMP|AFB|NAS|STATION|BARRACKS)\b[A-Z0-9 .,'-]*?\b[A-Z]{2}\s+\d{5}(?:-\d{4})?/i);
+          return m ? { value: m[0].trim(), source } : null;
+        }
+        if (isIdField) {
           // On a following line only a real identifier shape counts; without
           // this, a title line's next line (an address starting "220 …")
-          // would become the invoice number.
-          const v = extractIdFromLine(text) || (strict ? null : String(text).split(/\s+/)[0].replace(/[,;:]+$/, ''));
+          // would become the invoice number. `extractIdValue` adds masked
+          // SSNs, long plain account numbers and alphanumeric references to
+          // the invoice-id shapes `extractIdFromLine` already knows.
+          const raw = extractIdValue(text) || (strict ? null : String(text).split(/\s+/)[0].replace(/[,;:]+$/, ''));
+          const v = raw && /account/i.test(field) ? raw.replace(/^#/, '') : raw;
           return v && /\d/.test(v) ? { value: v, source } : null;
         }
-        const v = String(text).trim();
+        // A header row is not a value: "EMPLOYEE SOCIAL SECURITY NO. PAY RATE"
+        // labels the columns, and the name is on the next line.
+        const cut = extractCellCut(text);
+        if (/^[A-Z0-9 .,#&/-]+$/.test(cut) &&
+            /\b(?:social security|pay rate|pay period|employee id|tax status)\b/i.test(cut)) return null;
+        // A name cell ends where the next printed instruction or column starts.
+        let v = cut;
+        // Court captions list parties as "Dale Dallas, et al"; the party is the
+        // name, not the procedural suffix.
+        if (/(?:creditor|debtor|plaintiff|defendant|insured|owner|name|holder)/i.test(field)) {
+          v = v.replace(/[,;]?\s+et\s+al\.?$/i, '').trim();
+        }
         return v ? { value: v, source } : null;
       };
       const same = parse(hit.rest, line, false);
       if (same) return same;
       for (let j = index + 1; j <= Math.min(lines.length - 1, index + 2); j++) {
         const next = lines[j];
-        if (!next || extractLabelLike(next)) return null;
+        // A masked SSN is a value, not a label, even though its line can look
+        // like one after OCR merges the surrounding fields.
+        const masked = isIdField && /^(?:\d{3}|X{3})[- ](?:\d{2}|X{2})[- ](?:\d{4}|X{4})$/i.test(String(next || '').trim());
+        if (!next || (extractLabelLike(next) && !masked)) return null;
         const got = parse(next, line + ' → ' + next, true);
         if (got) return got;
       }
       return null;
+    }
+
+    /* The same label match, but anywhere on the line. Real records put labels
+       beside values in a column, not only at the start of a line. */
+    function extractLooseRest(line, aliases) {
+      const low = String(line || '').toLowerCase();
+      let best = null;
+      (aliases || []).forEach(alias => {
+        const a = String(alias || '').toLowerCase();
+        if (!a) return;
+        const i = low.indexOf(a);
+        if (i < 0) return;
+        if (best && (i > best.index || (i === best.index && a.length <= best.alias.length))) return;
+        best = {
+          alias: a, index: i,
+          rest: String(line).slice(i + a.length).replace(/^[\s:.#|=\-–—]+/, '').replace(/^\([^)]*\)\s*/, '').trim(),
+        };
+      });
+      return best;
+    }
+
+    /* Cut a value cell at the next printed instruction or column. */
+    function extractCellCut(text) {
+      let s = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+      const stop = /\s+(?=(?:the name of|the statement|this statement|the account|this is|see |fill in|case number|loan\s?id|social security|x{3}-|\d{3}-\d{2}-\d{4}|page \d|date issued)\b)/i;
+      const at = s.search(stop);
+      if (at > 0) s = s.slice(0, at);
+      return s.replace(/^[^A-Za-z0-9]+/, '').trim();
     }
 
     /* Money values, including the separators OCR sees in the wild:
@@ -1383,7 +1518,10 @@ tide tables still matter to the handful of boats that moor at the quay.
        marker or two decimal places, which is what keeps dates, ids, phone
        numbers, quantities and percentages (8.5%) out. */
     function extractMoneyTokens(text) {
-      const s = String(text == null ? '' : text);
+      // A scan can split a printed amount ("$21 1 ,000"); inside a currency-
+      // marked run, spaces are never significant, so collapse them first.
+      let s = String(text == null ? '' : text);
+      s = s.replace(/([$€£¥])[ \t]*(\d(?:[\d \t.,]*\d)?)/g, (m, sym, num) => sym + num.replace(/[ \t]+/g, ''));
       // A space is a legal thousands separator (1 234,56), so it is part of
       // the number rather than the boundary the other formats rely on.
       const re = /[-−(]?\s?(?:[$€£¥]|\b(?:USD|EUR|GBP|CHF|CAD)\b)?\s?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d{2})?|\d+(?:[.,'’]\d{3})*(?:[.,]\d{2})?)(?:\)|-)?/gi;
@@ -1413,6 +1551,14 @@ tide tables still matter to the handful of boats that moor at the quay.
       return toks.length ? toks[toks.length - 1].value : null;
     }
 
+    /* First money value after a label. In an OCR line that merges two table
+       columns ("Amount Due $1,829.71  If received after … $1,989.71"), the
+       first amount is this row's value and the second belongs to another cell. */
+    function extractFirstMoney(text) {
+      const toks = extractMoneyTokens(text);
+      return toks.length ? toks[0].value : null;
+    }
+
     const EXTRACT_MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
                              jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
 
@@ -1431,6 +1577,8 @@ tide tables still matter to the handful of boats that moor at the quay.
       m = s.match(/\b(\d{1,2})[-.\/](\d{1,2})[-.\/](\d{4})\b/);
       if (m) {
         const a = Number(m[1]), b = Number(m[2]);
+        // 01/01/2012 is the same date either way; no locale is needed.
+        if (a === b) return iso(m[3], b, a);
         if (a > 12 && b <= 12) return iso(m[3], b, a);
         if (b > 12 && a <= 12) return iso(m[3], a, b);
         if (/\./.test(m[0])) return iso(m[3], b, a);
@@ -1442,8 +1590,18 @@ tide tables still matter to the handful of boats that moor at the quay.
       }
       m = s.match(/\b(20\d{2})(\d{2})(\d{2})\b/);
       if (m) { const v = iso(m[1], m[2], m[3]); if (v) return v; }
-      // 14 Mar 2026 · 14-Mar-2026
-      m = s.match(/\b(\d{1,2})[\s-]([A-Za-z]{3,9})[\s,-]+(\d{4})\b/);
+      // A DD-214 prints its dates as three space-separated columns: 2008 02 08.
+      m = s.match(/\b(20\d{2})[\s|]+(\d{1,2})[\s|]+(\d{1,2})\b/);
+      if (m) { const v = iso(m[1], m[2], m[3]); if (v) return v; }
+      // The same columns after a damaged scan, where 0 reads as o/S and 1 as l/I.
+      m = s.match(/\b(20\d{2})[\s|]+([0-9oOlIsS]{1,2})[\s|]+([0-9oOlIsS]{1,2})\b/);
+      if (m) {
+        const fix = t => t.replace(/[oO]/g, '0').replace(/[lI]/g, '1').replace(/S/g, '5').replace(/s/g, '8');
+        const v = iso(m[1], fix(m[2]), fix(m[3]));
+        if (v) return v;
+      }
+      // 14 Mar 2026 · 14-Mar-2026 · 20th August 2022 · 20" August 2022
+      m = s.match(/\b(\d{1,2})(?:st|nd|rd|th)?["'’]?[\s-]+([A-Za-z]{3,9})[\s,-]+(\d{4})\b/i);
       if (m) {
         const k = m[2].toLowerCase();
         const mo = EXTRACT_MONTHS[k.slice(0, 4)] || EXTRACT_MONTHS[k.slice(0, 3)];
@@ -1524,6 +1682,30 @@ tide tables still matter to the handful of boats that moor at the quay.
       return null;
     }
 
+    /* A percentage, for rate fields ("5/3 Adjustable Rate", "3.875%"). */
+    function extractPercent(text) {
+      const m = String(text == null ? '' : text).match(/(-?\d{1,3}(?:[.,]\d{1,4})?)\s*%/);
+      if (!m) return null;
+      const n = Number(m[1].replace(',', '.'));
+      return Number.isFinite(n) ? n : null;
+    }
+
+    /* Identifiers real records print: a masked or full SSN, a plain account
+       number (12345678), a loan id (1234567891330172608), or an alphanumeric
+       reference (25L0861F50630). Invoice ids keep the earlier shapes first. */
+    function extractIdValue(text) {
+      const s = String(text == null ? '' : text).trim();
+      if (!s) return null;
+      const direct = extractIdFromLine(s);
+      if (direct) return direct;
+      const ssn = s.match(/\b(?:\d{3}|X{3})[-\s](?:\d{2}|X{2})[-\s](?:\d{4}|X{4})\b/i);
+      if (ssn) return ssn[0].replace(/\s+/g, '-').toUpperCase();
+      const digits = s.match(/(?:^|[\s:.#])(\d{5,})(?=$|[\s,;.]|\s)/);
+      if (digits) return digits[1];
+      const ref = s.match(/\b(?=[A-Z0-9-]{6,}\b)(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9][A-Z0-9-]{5,}\b/i);
+      return ref ? ref[0] : null;
+    }
+
     function extractCurrency(text) {
       const s = String(text == null ? '' : text);
       if (/€|\bEUR\b/i.test(s)) return 'EUR';
@@ -1546,6 +1728,49 @@ tide tables still matter to the handful of boats that moor at the quay.
        ELECTRIC oo |". Decorative edges are not part of the name, and a one- or
        two-letter lowercase fragment trailing an all-caps line is scan debris
        rather than a word. Dots stay, so "Marigold Paper Co." is intact. */
+    /* A person's name printed without a label (a statement's name block). */
+    function extractPersonLine(lines) {
+      const skip = /^(?:sample|statement|account|page|date|summary|activity|important|contact|online|phone|mailing|address|property|messages?)\b/i;
+      for (const line of lines) {
+        const s = extractCellCut(extractHeaderClean(line));
+        if (s.length < 3 || s.length > 45) continue;
+        if (skip.test(s) || /[:@]/.test(s) || /\d/.test(s) || extractLabelLike(s)) continue;
+        // Names are capitalised; a lowercase sentence fragment is body text.
+        if (!/^[A-Z]/.test(s)) continue;
+        if (!/^[A-Za-z][A-Za-z.' -]+$/.test(s)) continue;
+        const words = s.split(/\s+/).filter(Boolean);
+        if (words.length < 2 || words.length > 4) continue;
+        return s;
+      }
+      return null;
+    }
+
+    /* Restore decimal points on a running-balance column when OCR dropped
+       them. The previous balance (in cents) minus the last printed amount must
+       equal the digits of the new balance: 34857.80 - 5.65 → £34852.15. */
+    function extractRunningBalance(ocrText) {
+      const lines = extractOcrLines(ocrText);
+      let idx = -1;
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (extractMoneyTokens(lines[i]).length) { idx = i; break; }
+      }
+      if (idx < 0) return null;
+      const toks = extractMoneyTokens(lines[idx]);
+      if (toks.length < 2) return null;
+      const last = toks[toks.length - 1];
+      if (/[.,]\d{2}\)?-?$/.test(last.raw)) return null;
+      const amount = toks[toks.length - 2];
+      const prior = extractMoneyTokens(lines.slice(0, idx).join('\n'))
+        .filter(t => /[.,]\d{2}\)?-?$/.test(t.raw));
+      const previous = prior[prior.length - 1];
+      if (!previous) return null;
+      const cents = Math.round(previous.value * 100);
+      if (cents - amount.value === last.value || cents + amount.value === last.value) {
+        return Math.round(last.value) / 100;
+      }
+      return null;
+    }
+
     function extractHeaderClean(line) {
       let s = String(line == null ? '' : line).replace(/\s+/g, ' ').trim();
       s = s.replace(/^[|~_=*"'“”‘’•·¦\s]+/, '')
@@ -1563,7 +1788,7 @@ tide tables still matter to the handful of boats that moor at the quay.
     /* The vendor is whatever leads the page and is not a title, an address, a
        date, an id or a money line. */
     function extractHeaderLine(lines) {
-      const title = /^(invoice|receipt|statement|bill|bill to|tax invoice|purchase order|credit note|rechnung|beleg|quittung|facture)$/i;
+      const title = /^(invoice|receipt|statement|statement of account|sample|specimen|void|bill|bill to|tax invoice|purchase order|credit note|rechnung|beleg|quittung|facture)$/i;
       const address = /\b(street|st\.?|avenue|ave\.?|road|rd\.?|row|lane|way|square|suite|floor|tel|phone|fax|www\.|@|strasse|straße|gasse|weg|platz|gade)\b/i;
       const valueOnly = /^[\s#*.,:;()\-–—\d$€£¥]+$/;
       const party = /^(bill to|ship to|sold to|client|customer|attention|attn)\b/i;
@@ -1612,7 +1837,10 @@ tide tables still matter to the handful of boats that moor at the quay.
 
       // 2. Value-shape inference for fields with no usable label.
       const amounts = extractMoneyTokens(lines.join('\n'));
-      if (!seen.has('subtotal') || !seen.has('tax') || !seen.has('total')) {
+      // The arithmetic inference belongs to invoice-shaped schemas. A mortgage
+      // statement or a payroll advice has amounts too, but no subtotal.
+      const hasInvoiceTotals = !!(props.subtotal || props.tax || props.total);
+      if (hasInvoiceTotals && (!seen.has('subtotal') || !seen.has('tax') || !seen.has('total'))) {
         const triple = extractAmountTriple(amounts);
         if (triple) {
           add('subtotal', triple.subtotal, 'high', triple.source);
@@ -1621,7 +1849,7 @@ tide tables still matter to the handful of boats that moor at the quay.
         }
       }
 
-      if (!seen.has('invoice_date')) {
+      if (props.invoice_date && !seen.has('invoice_date')) {
         const dates = lines.map(l => extractIsoDate(l, { locale })).filter(Boolean);
         const unique = [...new Set(dates)];
         if (unique.length === 1) {
@@ -1632,7 +1860,7 @@ tide tables still matter to the handful of boats that moor at the quay.
         }
       }
 
-      if (!seen.has('invoice_number')) {
+      if (props.invoice_number && !seen.has('invoice_number')) {
         const ids = lines.map(l => extractIdFromLine(l)).filter(Boolean);
         const unique = [...new Set(ids)];
         if (unique.length === 1) {
@@ -1654,6 +1882,119 @@ tide tables still matter to the handful of boats that moor at the quay.
       if (!seen.has('currency') && props.currency) {
         const cur = extractCurrency(ocrText);
         if (cur) add('currency', cur, 'high', 'currency marker in the document');
+      }
+
+      // 2b. Record schemas put labels beside their values in a column, so a
+      // second pass looks anywhere on the line. Invoice schemas keep the strict
+      // start-of-line rule that keeps prose from becoming a total.
+      const invoicey = !!(props.vendor || props.invoice_number || props.total);
+      // Fields read from their printed shape rather than a label must not also
+      // be loose-matched: "COURTHOUSE ADDRESS" contains "court", and
+      // "Debtor #1 Debtor #2" is a column heading, not a party name.
+      const SHAPE_ONLY = new Set(['court', 'agency', 'branch', 'character_of_service', 'station',
+        'separation_date', 'account_number', 'account_holder', 'lender', 'employer',
+        'closing_balance', 'loan_id', 'creditor_name', 'debtor_name']);
+      if (!invoicey) {
+        Object.keys(props).forEach(field => {
+          if (seen.has(field) || SHAPE_ONLY.has(field)) return;
+          const spec = props[field] || {};
+          const kind = spec.type || (spec.properties ? 'object' : (spec.items ? 'array' : null));
+          if (kind === 'object' || kind === 'array') return;
+          for (let i = 0; i < lines.length; i++) {
+            const got = extractLabelValue(lines, i, field, spec, locale, true);
+            if (got) { add(field, got.value, 'high', got.source); return; }
+          }
+        });
+      }
+
+      // 3. Shapes for record types whose header is not labelled. These only
+      // run when the printed-label pass found nothing for that field, so an
+      // invoice never starts reading "Ficus Bank" as a vendor.
+      if (props.lender && !seen.has('lender')) {
+        // "Lender" is often printed beside the bank on a line that also holds
+        // an address or loan id, so read the cell and reject prose/table rows.
+        for (const line of lines) {
+          if (!/lender/i.test(line)) continue;
+          const cut = extractLooseRest(line, ['lender']);
+          const name = extractCellCut(extractHeaderClean(cut ? cut.rest : line)).replace(/^[^A-Za-z]+/, '');
+          if (!name || /\d/.test(name) || name.split(/\s+/).filter(Boolean).length > 5) continue;
+          if (!/\b(?:bank|mortgage|credit union|lending|financial|savings|capital)\b/i.test(name)) continue;
+          add('lender', name, 'high', line);
+          break;
+        }
+      }
+      if (props.employer && !seen.has('employer')) {
+        const line = lines.find(l => /\b(?:inc\.?|llc|l\.l\.c\.?|ltd\.?|corp\.?|company|university|college)\b/i.test(l) &&
+          l.length <= 70 && !extractMoneyTokens(l).length && !/^\s*(?:page|account|date|statement)\b/i.test(l));
+        if (line) add('employer', extractHeaderClean(line), 'high', line);
+      }
+      if (props.account_holder && !seen.has('account_holder')) {
+        const line = extractPersonLine(lines);
+        if (line) add('account_holder', line, 'high', line);
+      }
+      if (props.closing_balance && !seen.has('closing_balance')) {
+        // A running-balance statement prints no "closing balance" label; the
+        // last balance in the column is the closing figure. When OCR drops the
+        // decimal points, previous balance ± last amount proves the scale.
+        const repaired = extractRunningBalance(ocrText);
+        const toks = extractMoneyTokens(ocrText);
+        if (repaired != null) {
+          add('closing_balance', repaired, 'high', 'last balance, decimals restored from the previous balance and the last amount');
+        } else if (toks.length) {
+          const last = toks[toks.length - 1];
+          add('closing_balance', last.value, 'high', `last balance on the statement: ${last.raw}`);
+        }
+      }
+      if (props.agency && !seen.has('agency')) {
+        const known = [
+          [/social security administration/i, 'Social Security Administration'],
+          [/department of veterans affairs/i, 'Department of Veterans Affairs'],
+          [/department of the army/i, 'Department of the Army'],
+        ];
+        const hit = known.find(([re]) => re.test(ocrText));
+        if (hit) add('agency', hit[1], 'high', 'agency name in the letterhead');
+      }
+      if (props.court && !seen.has('court')) {
+        const line = lines.find(l => /\b(?:superior|district|circuit|supreme|county|city|family|probate)\s+court\b/i.test(l));
+        if (line) add('court', extractHeaderClean(line), 'high', line);
+      }
+      if (props.statement_date && !seen.has('statement_date')) {
+        // A statement often prints its date first, above any label.
+        const line = lines.find(l => extractIsoDate(l, { locale }));
+        if (line) add('statement_date', extractIsoDate(line, { locale }), 'high', line);
+      }
+      if (props.disability_onset_date && !seen.has('disability_onset_date')) {
+        const line = lines.find(l => /disab/i.test(l) && extractIsoDate(l, { locale }));
+        if (line) add('disability_onset_date', extractIsoDate(line, { locale }), 'high', line);
+      }
+      if (props.account_number && !seen.has('account_number')) {
+        const line = lines.find(l => /account/i.test(l) && extractIdValue(l));
+        if (line) add('account_number', String(extractIdValue(line)).replace(/^#/, ''), 'high', line);
+      }
+      if (props.loan_id && !seen.has('loan_id')) {
+        const line = lines.find(l => /loan\s*id/i.test(l) && /loan\s*id\s*#?\s*\d{4,}/i.test(l));
+        const m = line && line.match(/loan\s*id\s*#?\s*(\d{4,})/i);
+        if (m) add('loan_id', m[1], 'high', line);
+      }
+      // A DD-214's labels are numbered and can OCR as symbols ("®. STATION…"),
+      // so the branch, station and character of service are recognised by their
+      // own printed shape as well as by a label.
+      if (props.branch && !seen.has('branch')) {
+        const m = ocrText.match(/\b(ARMY|NAVY|AIR FORCE|MARINE CORPS|COAST GUARD|SPACE FORCE)\s*\/\s*([A-Z][A-Z ]{1,20})\b/);
+        if (m) add('branch', `${m[1]}/${m[2].trim()}`, 'high', m[0]);
+      }
+      if (props.character_of_service && !seen.has('character_of_service')) {
+        const m = ocrText.match(/\b(HONORABLE|GENERAL|OTHER THAN HONORABLE|BAD CONDUCT|DISHONORABLE|ENTRY LEVEL SEPARATION)\b/i);
+        if (m) add('character_of_service', m[1].toUpperCase(), 'high', m[1]);
+      }
+      if (props.station && !seen.has('station')) {
+        const line = lines.find(l => /\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b/.test(l) && /\b(?:FORT|BASE|CAMP|AFB|NAS|STATION|BARRACKS)\b/i.test(l));
+        const m = line && line.match(/\b(?:FORT|BASE|CAMP|AFB|NAS|STATION|BARRACKS)\b[A-Z0-9 .,'-]*?\b[A-Z]{2}\s+\d{5}(?:-\d{4})?/i);
+        if (m) add('station', m[0].trim(), 'high', line);
+      }
+      if (props.separation_date && !seen.has('separation_date')) {
+        const line = lines.find(l => /(?:separation\s*date|ationdate|date this period)/i.test(l) && extractIsoDate(l, { locale }));
+        if (line) add('separation_date', extractIsoDate(line, { locale }), 'high', line);
       }
 
       // A printed line-item table is structured evidence: description, quantity
@@ -1684,7 +2025,7 @@ tide tables still matter to the handful of boats that moor at the quay.
       // then exact arithmetic from the two printed ones, not a guess.
       let byField = Object.fromEntries(out.map(c => [c.field, c]));
       const numberish = v => typeof v === 'number' && isFinite(v);
-      if (!byField.tax && byField.subtotal && byField.total &&
+      if (props.tax && !byField.tax && byField.subtotal && byField.total &&
           numberish(byField.subtotal.value) && numberish(byField.total.value)) {
         const diff = Math.round((byField.total.value - byField.subtotal.value) * 100) / 100;
         if (diff >= -0.02) {
@@ -1693,7 +2034,7 @@ tide tables still matter to the handful of boats that moor at the quay.
           byField = Object.fromEntries(out.map(c => [c.field, c]));
         }
       }
-      if (!byField.subtotal && byField.tax && byField.total &&
+      if (props.subtotal && !byField.subtotal && byField.tax && byField.total &&
           numberish(byField.tax.value) && numberish(byField.total.value)) {
         add('subtotal', Math.round((byField.total.value - byField.tax.value) * 100) / 100, 'high',
           `${byField.total.source} - ${byField.tax.source} (no subtotal line printed)`);
@@ -4402,15 +4743,29 @@ tide tables still matter to the handful of boats that moor at the quay.
        Every committed fixture through the same harness: real Tesseract OCR,
        real VLM draft, deterministic anchoring, then a field score. The model
        draft column is scored before anchoring, so the gain is attributable. */
-    let corpusManifest = null;
+    const corpusManifests = {};
     let corpusRunning = false;
 
-    async function loadCorpusManifest() {
-      if (corpusManifest) return corpusManifest;
-      const res = await fetch('fixtures/corpus/manifest.json', { cache: 'no-store' });
-      if (!res.ok) throw new Error('Could not load fixtures/corpus/manifest.json');
-      corpusManifest = await res.json();
-      return corpusManifest;
+    /* Two committed corpora share one manifest shape: the synthetic set (one
+       invoice schema) and the real-world set (a schema per document class).
+       `base` is carried on the manifest so image paths follow the shoe. */
+    async function loadCorpusManifest(which) {
+      const set = which === 'real' ? 'real' : 'synthetic';
+      if (corpusManifests[set]) return corpusManifests[set];
+      const base = set === 'real' ? 'fixtures/real' : 'fixtures/corpus';
+      const res = await fetch(`${base}/manifest.json`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`Could not load ${base}/manifest.json`);
+      const man = await res.json();
+      man.base = base;
+      man.set = set;
+      corpusManifests[set] = man;
+      return man;
+    }
+
+    function corpusSetName(config) {
+      const picked = config && config.corpus;
+      if (picked) return picked;
+      return $('#corpusSet') ? $('#corpusSet').value : 'synthetic';
     }
 
     function fillCorpusModels() {
@@ -4475,7 +4830,7 @@ tide tables still matter to the handful of boats that moor at the quay.
       const prev = { blob: visionBlob, image: visionImage, name: visionImageName };
       status.textContent = 'Loading corpus manifest…';
       try {
-        const man = await loadCorpusManifest();
+        const man = await loadCorpusManifest(corpusSetName(config));
         let docs = man.documents;
         if (Array.isArray(config.ids) && config.ids.length) docs = docs.filter(d => config.ids.includes(d.id));
         if (config.split) docs = docs.filter(d => d.split === config.split);
@@ -4489,18 +4844,20 @@ tide tables still matter to the handful of boats that moor at the quay.
           const doc = docs[i];
           status.textContent = `Corpus ${i + 1}/${docs.length} — ${doc.id} · OCR + ${model.label}…`;
           corpusProgress.phase = status.textContent;
-          const res = await fetch('fixtures/corpus/' + doc.file, { cache: 'no-store' });
+          const res = await fetch(`${man.base}/${doc.file}`, { cache: 'no-store' });
           if (!res.ok) throw new Error(`Could not load ${doc.file}`);
           const blob = await res.blob();
           visionBlob = new File([blob], doc.file, { type: 'image/png' });
           visionImage = await (await getTf()).RawImage.fromBlob(visionBlob);
           visionImageName = doc.file;
+          const docSchema = doc.schema || man.schema;
+          const mathSpec = doc.math !== undefined ? doc.math : man.math;
           const cfg = {
-            schema: man.schema, schemaText: JSON.stringify(man.schema), expected: doc.expected,
+            schema: docSchema, schemaText: JSON.stringify(docSchema), expected: doc.expected,
             lineItemsExpected: doc.line_items_expected || null,
             maxPasses: config.maxPasses != null ? config.maxPasses : 1,
-            mathRule: extractMathRule('subtotal, tax, total'),
-            mathSpec: 'subtotal, tax, total', lang: config.lang || 'eng',
+            mathRule: mathSpec ? extractMathRule(mathSpec) : null,
+            mathSpec: mathSpec || '', lang: config.lang || 'eng',
             ocr: config.ocr || null,
           };
           const out = await runExtractionHarness(model, card, cfg, config.maxTokens || 200);
@@ -4556,7 +4913,7 @@ tide tables still matter to the handful of boats that moor at the quay.
       const prev = { blob: visionBlob, image: visionImage, name: visionImageName };
       $('#corpusRun').disabled = true;
       try {
-        const man = await loadCorpusManifest();
+        const man = await loadCorpusManifest(corpusSetName(config));
         let docs = man.documents;
         if (Array.isArray(config.ids) && config.ids.length) docs = docs.filter(d => config.ids.includes(d.id));
         if (config.split) docs = docs.filter(d => d.split === config.split);
@@ -4569,17 +4926,19 @@ tide tables still matter to the handful of boats that moor at the quay.
           const doc = docs[i];
           status.textContent = `OCR-only ${i + 1}/${docs.length} — ${doc.id}…`;
           corpusProgress.phase = status.textContent;
-          const res = await fetch('fixtures/corpus/' + doc.file, { cache: 'no-store' });
+          const res = await fetch(`${man.base}/${doc.file}`, { cache: 'no-store' });
           if (!res.ok) throw new Error(`Could not load ${doc.file}`);
           const blob = await res.blob();
           const ocr = await runOcrBaseline(blob, config.lang || 'eng', card, config.ocr || null);
-          const candidates = extractOcrCandidates(ocr.text, man.schema);
-          const seeded = extractGroundDraft({}, candidates, man.schema);
+          const docSchema = doc.schema || man.schema;
+          const mathSpec = doc.math !== undefined ? doc.math : man.math;
+          const candidates = extractOcrCandidates(ocr.text, docSchema);
+          const seeded = extractGroundDraft({}, candidates, docSchema);
           const draft = seeded.draft;
-          const checks = extractValidate(draft, man.schema, extractMathRule('subtotal, tax, total'));
+          const checks = extractValidate(draft, docSchema, mathSpec ? extractMathRule(mathSpec) : null);
           const locale = extractLocaleHint(ocr.text);
-          const evidence = extractEvidenceVerdict({ draft, schema: man.schema, checks, candidates,
-            grounding: extractGrounding(draft, ocr.text, man.schema, { locale, candidates }), ocrConfidence: ocr.confidence });
+          const evidence = extractEvidenceVerdict({ draft, schema: docSchema, checks, candidates,
+            grounding: extractGrounding(draft, ocr.text, docSchema, { locale, candidates }), ocrConfidence: ocr.confidence });
           const score = extractScore(draft, doc.expected);
           const lineItems = doc.line_items_expected
             ? extractScore({ line_items: draft.line_items }, { line_items: doc.line_items_expected }) : null;

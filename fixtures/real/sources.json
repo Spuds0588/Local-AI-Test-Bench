@@ -1,0 +1,122 @@
+{
+  "retrieved": "2026-12-01",
+  "note": "Public sample documents used as OCR/VLM extraction fixtures. Every file is either a U.S. government work, a publicly published sample form, or a sample statement with fictional account data. Page numbers are 1-based. Regenerate the PNGs with `python3 tools/fetch-real-docs.py`.",
+  "documents": [
+    {
+      "id": "01-loan-estimate",
+      "title": "Loan Estimate — H-24(C) interest-only adjustable-rate sample",
+      "publisher": "Consumer Financial Protection Bureau",
+      "url": "https://files.consumerfinance.gov/f/201403_cfpb_loan-estimate_interest-only-adjustable-rate-loan-sample-H24C.pdf",
+      "page": 2,
+      "dpi": 300,
+      "license": "U.S. Government work — public domain",
+      "note": "Page 1 of the PDF is a cover; page 2 is the completed disclosure (Ficus Bank, loan 1234567891330172608)."
+    },
+    {
+      "id": "02-closing-disclosure",
+      "title": "Closing Disclosure — H-25(B) fixed-rate sample",
+      "publisher": "Consumer Financial Protection Bureau",
+      "url": "https://files.consumerfinance.gov/f/201403_cfpb_closing-disclosure_cover-H25B.pdf",
+      "page": 2,
+      "dpi": 200,
+      "license": "U.S. Government work — public domain",
+      "note": "Completed sample disclosure (Ficus Bank, loan 123456789, $162,000 at 3.875%)."
+    },
+    {
+      "id": "03-mortgage-statement",
+      "title": "Draft periodic mortgage statement",
+      "publisher": "Consumer Financial Protection Bureau",
+      "url": "https://files.consumerfinance.gov/f/2012/02/20120213_cfpb_draft-periodic-mortgage-statement.pdf",
+      "page": 1,
+      "dpi": 200,
+      "license": "U.S. Government work — public domain",
+      "note": "Springside Mortgage sample statement dated 3/20/2012 with a stated principal balance and amount due."
+    },
+    {
+      "id": "04-title-commitment",
+      "title": "Commitment for title insurance — Schedule A sample",
+      "publisher": "Wayne County Title (ALTA sample form)",
+      "url": "http://www.waynecountytitle.com/sites/default/files/Sample%20Title%20Commitment_0.pdf",
+      "page": 1,
+      "dpi": 200,
+      "license": "Sample form published for illustration; ALTA form copyright remains with the American Land Title Association",
+      "note": "Schedule A page with the issuing company, effective date, proposed insured and vested owner."
+    },
+    {
+      "id": "05-dd214",
+      "title": "DD Form 214 — Certificate of Release or Discharge from Active Duty (sample)",
+      "publisher": "Virginia Department of Human Resource Management",
+      "url": "https://www.dhrm.virginia.gov/docs/default-source/veteran-related/dd214-sample.pdf?sfvrsn=2",
+      "page": 1,
+      "dpi": 250,
+      "crop": [
+        0.05,
+        0.1,
+        0.95,
+        0.96
+      ],
+      "license": "Public sample form distributed by a state agency; personal identifiers are redacted in the source",
+      "note": "ARMY/USAR, separated 2008-02-08, honorable. Name, rank and SSN are redacted."
+    },
+    {
+      "id": "06-paystub-ca",
+      "title": "Example itemized wage statement (hourly)",
+      "publisher": "California Labor Commissioner's Office",
+      "url": "https://www.dir.ca.gov/dlse/paystub.pdf",
+      "page": 1,
+      "dpi": 200,
+      "license": "State of California published example",
+      "note": "Smith and Company sample stub with a masked SSN, gross earnings and net earnings."
+    },
+    {
+      "id": "07-paystub-unc",
+      "title": "Paystub sample — University of North Carolina at Chapel Hill",
+      "publisher": "UNC Chapel Hill Finance",
+      "url": "https://finance.unc.edu/wp-content/uploads/sites/298/2017/08/paystub-sample-2017.pdf",
+      "page": 1,
+      "dpi": 200,
+      "license": "Public university sample pay stub (fictional employee data)",
+      "note": "ADP-style advice with pay dates, total gross and net pay."
+    },
+    {
+      "id": "08-bank-statement-uk",
+      "title": "Example bank statement (UK)",
+      "publisher": "University of Exeter",
+      "url": "https://www.exeter.ac.uk/v8media/universityofexeter/internationalstudentsupport/newwebsitepdfs/Example_bank_statement.pdf",
+      "page": 1,
+      "dpi": 200,
+      "license": "Published example statement (fictional account)",
+      "note": "GBP statement for Mr Joe Smith, account 12345678, closing balance £34,852.15."
+    },
+    {
+      "id": "09-bank-statement-us",
+      "title": "Sample statement of account",
+      "publisher": "Impact Bank",
+      "url": "https://www.impact-bank.com/user/file/dummy_statement.pdf",
+      "page": 1,
+      "dpi": 200,
+      "license": "Published dummy statement (fictional account)",
+      "note": "Scanned image, no text layer: James C. Morrison, opening $69.96, closing $586.71."
+    },
+    {
+      "id": "10-ssa-award",
+      "title": "Sample Social Security award / benefit verification letter",
+      "publisher": "City of Cranston, RI",
+      "url": "https://www.cranstonri.gov/_resources/common/userfiles/file/Tax%20Assessor/SAMPLE%20Social%20Secuirty%20Award%20Letter%20SSA%20updated%202025.pdf",
+      "page": 1,
+      "dpi": 200,
+      "license": "Public sample letter; benefit amounts are redacted in the source",
+      "note": "Scanned image: SSA letter dated 2025-01-30, BNC 25L0861F50630, disability onset 2013-11-30. Amounts are redacted."
+    },
+    {
+      "id": "11-court-judgment",
+      "title": "Writ of execution — attachment 20 (money judgment)",
+      "publisher": "Superior Court of California, County of Los Angeles — 2025 sample forms",
+      "url": "https://dcba.lacounty.gov/wp-content/uploads/2025/12/2025-Sample-Forms-Combined.pdf",
+      "page": 124,
+      "dpi": 300,
+      "license": "California judicial form; sample forms packet published by LA County",
+      "note": "Filled sample: Paris Parker v. Dale Dallas, total judgment $5,000.00, Los Angeles Superior Court."
+    }
+  ]
+}

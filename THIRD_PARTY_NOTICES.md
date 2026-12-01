@@ -18,6 +18,27 @@ offline. The engine is downloaded once from Hugging Face and cached in the
 upstream Python package; here the WebAssembly build and weights are committed so
 a static GitHub Pages site can serve them directly.
 
+## Sample documents in `fixtures/real/`
+
+Eleven publicly published forms and statements are committed as OCR extraction fixtures. They are not
+bundled dependencies, and each remains the property of its publisher. `fixtures/real/sources.json`
+records the URL, page, retrieval date and license note for every file.
+
+| Document | Publisher | Status |
+|---|---|---|
+| Loan Estimate, Closing Disclosure, mortgage statement | Consumer Financial Protection Bureau | U.S. Government work — public domain |
+| Title commitment (Schedule A sample) | Wayne County Title / ALTA form | Published sample; ALTA form copyright remains with ALTA |
+| DD Form 214 (sample) | Virginia DHRM | Public sample form; identifiers redacted in the source |
+| California wage statement | California Labor Commissioner's Office | State-published example |
+| Pay stub sample | UNC Chapel Hill Finance | Public university sample (fictional data) |
+| UK bank statement | University of Exeter | Published example (fictional account) |
+| US statement of account | Impact Bank | Published dummy statement (fictional account) |
+| SSA award letter | City of Cranston, RI | Public sample; amounts redacted in the source |
+| Writ of execution | LA County / California judicial forms | Published sample-forms packet |
+
+All personal data in these files is fictional or redacted. They are included only to measure
+extraction accuracy; the source URLs remain the canonical copies.
+
 ## Loaded at runtime from a CDN
 
 | Library | Purpose | License |

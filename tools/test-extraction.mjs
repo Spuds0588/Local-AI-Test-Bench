@@ -35,7 +35,8 @@ const names = [
   'extractCoerce', 'extractValidate', 'extractMathRule', 'extractGrounding', 'extractApplyPatches',
   'extractOcrCandidates', 'extractGroundDraft', 'extractCandidateText',
   'extractMoneyValue', 'extractMoneyTokens', 'extractLastMoney', 'extractIsoDate',
-  'extractAmountTriple', 'extractIdFromLine', 'extractCurrency', 'extractHeaderLine',
+  'extractAmountTriple', 'extractIdFromLine', 'extractIdValue', 'extractPercent',
+  'extractCurrency', 'extractHeaderLine', 'extractPersonLine', 'EXTRACT_FIELD_ALIASES',
   'extractTableItems',
   'extractLabelValue', 'extractLabelLike', 'extractLocaleHint',
   'extractEvidenceVerdict', 'extractOutputTemplate', 'extractCoerce',
@@ -477,6 +478,63 @@ check('the verify prompt asks for an audit checklist', /checklist/i.test(verifyP
 check('the verify prompt states the minimum audit size', verifyPrompt.includes(`at least ${X.EXTRACT_MIN_AUDIT}`));
 check('the verify prompt asks for targeted patches with old values', /"old"/.test(verifyPrompt) && /Patch rules/.test(verifyPrompt));
 check('the repair prompt echoes the bad reply', X.extractRepairPrompt('{}', 'not json').includes('not json'));
+
+console.log('\nreal-world record shapes');
+const dossier = props => ({ type: 'object', required: Object.keys(props), properties: props });
+const pick = (text, schema, field) => {
+  const c = X.extractOcrCandidates(text, schema).find(x => x.field === field);
+  return c ? c.value : null;
+};
+
+// A numbered form item is a label prefix, and a parenthetical is an instruction.
+const ddSchema = dossier({ character_of_service: { type: 'string' } });
+eq('a numbered form label still reads the value on the next line',
+  pick('24. CHARACTER OF SERVICE (Include upgrades)\nHONORABLE', ddSchema, 'character_of_service'), 'HONORABLE');
+const branchSchema = dossier({ branch: { type: 'string' } });
+eq('a lettered form item is a label prefix',
+  pick('2. DEPARTMENT, COMPONENT AND BRANCH\nARMY/USAR', branchSchema, 'branch'), 'ARMY/USAR');
+eq('a three-column military date parses', X.extractIsoDate('2008 02 08'), '2008-02-08');
+eq('an ordinal day/month/year date parses', X.extractIsoDate('20th August 2022'), '2022-08-20');
+
+// Rates, masked identifiers and long numeric ids.
+eq('a percentage rate is read as a number',
+  pick('Interest Rate 3.875%', dossier({ interest_rate: { type: 'number' } }), 'interest_rate'), 3.875);
+eq('a masked SSN is kept with its mask',
+  pick('SOCIAL SECURITY NO. XXX-XX-6789', dossier({ ssn: { type: 'string' } }), 'ssn'), 'XXX-XX-6789');
+eq('a plain account number is read',
+  pick('Account Number 1234567 Payment Due Date 4/1/2012', dossier({ account_number: { type: 'string' } }), 'account_number'), '1234567');
+eq('a hash-separated loan id loses the decoration',
+  pick('LOAN ID # 123456789', dossier({ loan_id: { type: 'string' } }), 'loan_id'), '123456789');
+eq('an alphanumeric reference is read',
+  pick('BNC#. 25L0861F50630', dossier({ reference_number: { type: 'string' } }), 'reference_number'), '25L0861F50630');
+
+// Captions, letterheads and name blocks that are not labelled.
+eq('a court caption becomes the court',
+  pick('SUPERIOR COURT OF CALIFORNIA, COUNTY OF LOS ANGELES', dossier({ court: { type: 'string' } }), 'court'),
+  'SUPERIOR COURT OF CALIFORNIA, COUNTY OF LOS ANGELES');
+eq('an SSA letterhead names the agency',
+  pick('Social Security Administration\nDate: January 30, 2025', dossier({ agency: { type: 'string' } }), 'agency'),
+  'Social Security Administration');
+eq('an unlabelled statement name block is the account holder',
+  pick('SAMPLE\nStatement of Account\n12345678\nJAMES C. MORRISON\n1765 SHERIDAN DRIVE',
+    dossier({ account_holder: { type: 'string' } }), 'account_holder'), 'JAMES C. MORRISON');
+eq('a procedural suffix is trimmed from a party name',
+  pick('DEFENDANT: Dale Dallas, et al', dossier({ debtor_name: { type: 'string' } }), 'debtor_name'), 'Dale Dallas');
+
+console.log('\nreal-world corpus manifest');
+const realManifest = path.join(root, 'fixtures/real/manifest.json');
+check('the real corpus manifest is committed', fs.existsSync(realManifest));
+if (fs.existsSync(realManifest)) {
+  const real = JSON.parse(fs.readFileSync(realManifest, 'utf8'));
+  const bad = real.documents.filter(d => !d.schema || !d.expected ||
+    (d.schema.required || []).some(f => !(f in d.expected)));
+  eq('every real document declares and scores the same fields', bad.map(d => d.id), []);
+  const fields = [...new Set(real.documents.flatMap(d => Object.keys(d.expected)))];
+  const missing = fields.filter(f => !X.EXTRACT_FIELD_ALIASES[f]);
+  eq('every real-world field has a printed-label alias', missing, []);
+  check('the real corpus scores at least 50 fields',
+    real.documents.reduce((n, d) => n + Object.keys(d.expected).length, 0) >= 50);
+}
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

@@ -9,5 +9,8 @@ __pycache__/
 # Generated test artifacts (fixture images, model output dumps)
 tools/out/
 
+# Downloaded source PDFs for the real-world corpus (rendered PNGs are committed)
+fixtures/real/src/
+
 # Tesseract language data downloaded by the replay tool
 *.traineddata

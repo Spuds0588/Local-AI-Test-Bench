@@ -1,0 +1,273 @@
+{
+  "name": "extraction-real-v1",
+  "version": 1,
+  "description": "Eleven publicly published real-world documents (mortgage disclosures, servicing, title, discharge, payroll, bank, benefit and court records). Every field is transcribed from the rendered page; redacted values are not scored.",
+  "math": null,
+  "documents": [
+    {
+      "id": "01-loan-estimate",
+      "file": "01-loan-estimate.png",
+      "class": "mortgage_disclosure",
+      "split": "dev",
+      "note": "CFPB H-24(C) completed Loan Estimate. Dense three-column disclosure, not an invoice layout.",
+      "schema": {
+        "type": "object",
+        "required": ["lender", "loan_id", "document_date", "loan_amount", "interest_rate", "monthly_payment"],
+        "properties": {
+          "lender": { "type": "string" },
+          "loan_id": { "type": "string" },
+          "document_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "loan_amount": { "type": "number", "minimum": 0 },
+          "interest_rate": { "type": "number", "minimum": 0 },
+          "monthly_payment": { "type": "number", "minimum": 0 }
+        }
+      },
+      "expected": {
+        "lender": "FICUS BANK",
+        "loan_id": "123456789",
+        "document_date": "2013-02-15",
+        "loan_amount": 211000,
+        "interest_rate": 4,
+        "monthly_payment": 703.33
+      }
+    },
+    {
+      "id": "02-closing-disclosure",
+      "file": "02-closing-disclosure.png",
+      "class": "mortgage_disclosure",
+      "split": "heldout",
+      "note": "CFPB H-25(B) completed Closing Disclosure. Same family as the Loan Estimate, different layout and values.",
+      "schema": {
+        "type": "object",
+        "required": ["lender", "loan_id", "document_date", "loan_amount", "interest_rate", "monthly_payment", "closing_costs"],
+        "properties": {
+          "lender": { "type": "string" },
+          "loan_id": { "type": "string" },
+          "document_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "loan_amount": { "type": "number", "minimum": 0 },
+          "interest_rate": { "type": "number", "minimum": 0 },
+          "monthly_payment": { "type": "number", "minimum": 0 },
+          "closing_costs": { "type": "number", "minimum": 0 }
+        }
+      },
+      "expected": {
+        "lender": "Ficus Bank",
+        "loan_id": "123456789",
+        "document_date": "2013-04-15",
+        "loan_amount": 162000,
+        "interest_rate": 3.875,
+        "monthly_payment": 761.78,
+        "closing_costs": 9712.1
+      }
+    },
+    {
+      "id": "03-mortgage-statement",
+      "file": "03-mortgage-statement.png",
+      "class": "mortgage_servicing",
+      "split": "dev",
+      "note": "CFPB periodic mortgage statement. Amount due and payoff figures appear several times, so the reader must not pick a decoy.",
+      "schema": {
+        "type": "object",
+        "required": ["account_number", "statement_date", "principal_balance", "amount_due", "due_date"],
+        "properties": {
+          "account_number": { "type": "string" },
+          "statement_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "principal_balance": { "type": "number", "minimum": 0 },
+          "amount_due": { "type": "number", "minimum": 0 },
+          "due_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+        }
+      },
+      "expected": {
+        "account_number": "1234567",
+        "statement_date": "2012-03-20",
+        "principal_balance": 264776.43,
+        "amount_due": 1829.71,
+        "due_date": "2012-04-01"
+      }
+    },
+    {
+      "id": "04-title-commitment",
+      "file": "04-title-commitment.png",
+      "class": "title_commitment",
+      "split": "heldout",
+      "note": "ALTA Commitment Schedule A. Labels sit inside numbered clauses and legal boilerplate, with the value on the next line.",
+      "schema": {
+        "type": "object",
+        "required": ["title_company", "effective_date", "proposed_insured", "vested_owner"],
+        "properties": {
+          "title_company": { "type": "string" },
+          "effective_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "proposed_insured": { "type": "string" },
+          "vested_owner": { "type": "string" }
+        }
+      },
+      "expected": {
+        "title_company": "BLANK TITLE INSURANCE COMPANY",
+        "effective_date": "2012-01-01",
+        "proposed_insured": "John Buyer",
+        "vested_owner": "Sam Seller"
+      }
+    },
+    {
+      "id": "05-dd214",
+      "file": "05-dd214.png",
+      "class": "military_discharge",
+      "split": "heldout",
+      "note": "Scanned DD-214 with form-item labels (2., 8b., 12b., 24.) and redacted personal identifiers.",
+      "schema": {
+        "type": "object",
+        "required": ["branch", "separation_date", "station", "character_of_service"],
+        "properties": {
+          "branch": { "type": "string" },
+          "separation_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "station": { "type": "string" },
+          "character_of_service": { "type": "string" }
+        }
+      },
+      "expected": {
+        "branch": "ARMY/USAR",
+        "separation_date": "2008-02-08",
+        "station": "FORT BENNING, GA 31905-5010",
+        "character_of_service": "HONORABLE"
+      }
+    },
+    {
+      "id": "06-paystub-ca",
+      "file": "06-paystub-ca.png",
+      "class": "payroll",
+      "split": "dev",
+      "note": "California itemized wage statement: masked SSN, hourly earnings, deductions, gross and net.",
+      "schema": {
+        "type": "object",
+        "required": ["employer", "employee_name", "ssn", "gross_pay", "net_pay"],
+        "properties": {
+          "employer": { "type": "string" },
+          "employee_name": { "type": "string" },
+          "ssn": { "type": "string" },
+          "gross_pay": { "type": "number", "minimum": 0 },
+          "net_pay": { "type": "number", "minimum": 0 }
+        }
+      },
+      "expected": {
+        "employer": "SMITH AND COMPANY, INC.",
+        "employee_name": "Johnson, Bob",
+        "ssn": "XXX-XX-6789",
+        "gross_pay": 774,
+        "net_pay": 560.71
+      }
+    },
+    {
+      "id": "07-paystub-unc",
+      "file": "07-paystub-unc.png",
+      "class": "payroll",
+      "split": "heldout",
+      "note": "University pay advice with a two-column current/YTD layout; the net figure shares a line with the deductions total.",
+      "schema": {
+        "type": "object",
+        "required": ["pay_date", "gross_pay", "net_pay"],
+        "properties": {
+          "pay_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "gross_pay": { "type": "number", "minimum": 0 },
+          "net_pay": { "type": "number", "minimum": 0, "pick": "last" }
+        }
+      },
+      "expected": {
+        "pay_date": "2017-08-04",
+        "gross_pay": 1627.74,
+        "net_pay": 1040.23
+      }
+    },
+    {
+      "id": "08-bank-statement-uk",
+      "file": "08-bank-statement-uk.png",
+      "class": "bank_statement",
+      "split": "heldout",
+      "note": "GBP statement with an unlabelled account-holder block, a sort code, and a closing balance in a running-balance column.",
+      "schema": {
+        "type": "object",
+        "required": ["account_holder", "account_number", "statement_date", "closing_balance"],
+        "properties": {
+          "account_holder": { "type": "string" },
+          "account_number": { "type": "string" },
+          "statement_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "closing_balance": { "type": "number", "minimum": 0 }
+        }
+      },
+      "expected": {
+        "account_holder": "Mr Joe Smith",
+        "account_number": "12345678",
+        "statement_date": "2022-08-20",
+        "closing_balance": 34852.15
+      }
+    },
+    {
+      "id": "09-bank-statement-us",
+      "file": "09-bank-statement-us.png",
+      "class": "bank_statement",
+      "split": "heldout",
+      "note": "Scanned US statement image with no text layer: named account holder, opening and ending balances.",
+      "schema": {
+        "type": "object",
+        "required": ["account_holder", "account_number", "opening_balance", "closing_balance"],
+        "properties": {
+          "account_holder": { "type": "string" },
+          "account_number": { "type": "string" },
+          "opening_balance": { "type": "number", "minimum": 0 },
+          "closing_balance": { "type": "number", "minimum": 0 }
+        }
+      },
+      "expected": {
+        "account_holder": "JAMES C. MORRISON",
+        "account_number": "12345678",
+        "opening_balance": 69.96,
+        "closing_balance": 586.71
+      }
+    },
+    {
+      "id": "10-ssa-award",
+      "file": "10-ssa-award.png",
+      "class": "benefit_letter",
+      "split": "heldout",
+      "note": "Scanned SSA disability benefit letter. The monthly amount is redacted, so the amount is not scored; the letter date, BNC reference and onset date are.",
+      "schema": {
+        "type": "object",
+        "required": ["agency", "document_date", "reference_number", "disability_onset_date"],
+        "properties": {
+          "agency": { "type": "string" },
+          "document_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "reference_number": { "type": "string" },
+          "disability_onset_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+        }
+      },
+      "expected": {
+        "agency": "Social Security Administration",
+        "document_date": "2025-01-30",
+        "reference_number": "25L0861F50630",
+        "disability_onset_date": "2013-11-30"
+      }
+    },
+    {
+      "id": "11-court-judgment",
+      "file": "11-court-judgment.png",
+      "class": "court_judgment",
+      "split": "heldout",
+      "note": "Filled California writ-of-execution attachment: court caption, plaintiff and defendant, and the total judgment line.",
+      "schema": {
+        "type": "object",
+        "required": ["court", "creditor_name", "debtor_name", "judgment_amount"],
+        "properties": {
+          "court": { "type": "string" },
+          "creditor_name": { "type": "string" },
+          "debtor_name": { "type": "string" },
+          "judgment_amount": { "type": "number", "minimum": 0 }
+        }
+      },
+      "expected": {
+        "court": "SUPERIOR COURT OF CALIFORNIA, COUNTY OF LOS ANGELES",
+        "creditor_name": "Paris Parker",
+        "debtor_name": "Dale Dallas",
+        "judgment_amount": 5000
+      }
+    }
+  ]
+}
