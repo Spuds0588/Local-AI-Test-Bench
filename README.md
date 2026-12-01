@@ -290,28 +290,30 @@ This is the tuning loop: deterministic changes can be measured in seconds, then 
 browser harness. The captures include OCR text and confidence, so a failed field can be traced to the
 characters Tesseract actually saw rather than to the model.
 
-### Real-world corpus (11 public documents)
+### Real-world corpus (23 public documents)
 
-`fixtures/real/` adds eleven documents the project did not generate: a CFPB Loan Estimate, Closing
-Disclosure and periodic mortgage statement, an ALTA title commitment, a DD-214, two pay stubs, UK and
-US bank statements, an SSA award letter and a California writ of execution. Each document has its own
-schema in `fixtures/real/manifest.json` (50 golden fields, 3 `dev` / 8 `heldout`) and its provenance
-in `fixtures/real/sources.json`.
+`fixtures/real/` adds twenty-three documents the project did not generate: CFPB mortgage disclosures,
+servicing, a HUD-1 settlement statement and a completed Form 1003, an ALTA title commitment and a grant
+deed, two DD-214s, four pay stubs, a W-2, UK/US/Canadian bank statements, an SSA award letter, and
+California/federal judgments. Each has its own schema in `fixtures/real/manifest.json` (109 golden
+fields, 3 `dev` / 20 `heldout`) and its provenance in `fixtures/real/sources.json`.
 
-Measured 2026-12-01: **28.8% mean first shot** (16/50 fields) → **90.2% mean** (45/50 fields, 9/11
-documents ≥90%, 9/11 verified). The eight held-out documents score 90.6% mean, 31/36 fields. The
-remaining misses are OCR limits rather than rule gaps: a printed `4%` that Tesseract reads as `49%`,
-and a court form whose party names and amount are printed in red ink and never reach the OCR text.
-The full table, the eight grounding changes this corpus drove, and the limits of an eleven-document
-sample are in `fixtures/real/RESULTS.md`.
+Measured 2026-12-01: **62.6% mean first shot** (71/109 fields) → **86.7% mean** (96/109 fields, 15/23
+documents ≥90%, 19/23 verified). The second wave of twelve unseen documents went from **37.4%** to
+**83.5%**; the synthetic 40-document corpus stayed at **100%** throughout, which is the regression
+backtest. The remaining 13 misses are mostly OCR limits: red ink on a court form, a low-quality
+redacted DD-214, a `4%` read as `49%`, a name the scan never produced, and one pay date misread by two
+days. The full table, the rule changes, and the limits of the approach — including why further tuning is
+in the flat part of the curve — are in `fixtures/real/RESULTS.md` and [`history.md`](history.md).
 
 ```bash
 npm run corpus:real           # score the deterministic layer on the real documents
 npm run corpus:real:capture   # recapture OCR into fixtures/real/captures.json
+npm run corpus:synthetic      # the 40-document regression backtest
 python3 tools/fetch-real-docs.py --check   # verify committed PNGs against the locked sources
 ```
 
-The corpus selector in step 1 switches the bench between the synthetic 40 and the real 11; the full
+The corpus selector in step 1 switches the bench between the synthetic 40 and the real 23; the full
 harness and the OCR-only sweep both honour it.
 
 ## Context sweep (the prefill wall)
@@ -515,7 +517,7 @@ tools/fetch-real-docs.py  Downloads, renders and locks the real-world corpus sou
 tools/test-vision.mjs     Smoke test: downloads + runs real VLMs on a fixture image
 tools/lib/vision-request.mjs  Shared vision prompt/processor logic (mirrors adapterVision)
 fixtures/corpus/captures.json  Committed Tesseract OCR captures for the offline replay
-fixtures/real/            11 public real-world documents, per-document schemas, captures and results
+fixtures/real/            23 public real-world documents, per-document schemas, captures and results
 vendor/needle/            Needle 2 engine (needle.js/needle.wasm) + weights (needle2.cact)
                           Vendored so the bench works without hitting HF for Needle 2.
                           Apache-2.0 © Cactus Compute — see vendor/needle/LICENSE

@@ -117,6 +117,126 @@
       "dpi": 300,
       "license": "California judicial form; sample forms packet published by LA County",
       "note": "Filled sample: Paris Parker v. Dale Dallas, total judgment $5,000.00, Los Angeles Superior Court."
+    },
+    {
+      "id": "12-loan-estimate-fixed",
+      "title": "Loan Estimate — H-24(B) fixed-rate sample",
+      "publisher": "Consumer Financial Protection Bureau",
+      "url": "https://files.consumerfinance.gov/f/201403_cfpb_loan-estimate_fixed-rate-loan-sample-H24B.pdf",
+      "page": 2,
+      "dpi": 300,
+      "license": "U.S. Government work — public domain",
+      "note": "Page 1 of the PDF is a cover; page 2 is the completed fixed-rate disclosure ($162,000 at 3.875%)."
+    },
+    {
+      "id": "13-closing-disclosure-refi",
+      "title": "Closing Disclosure — H-25(E) refinance sample",
+      "publisher": "Consumer Financial Protection Bureau",
+      "url": "https://files.consumerfinance.gov/f/201403_cfpb_closing-disclosure_cover-H25E.pdf",
+      "page": 2,
+      "dpi": 200,
+      "license": "U.S. Government work — public domain",
+      "note": "Page 2 of the PDF is the completed refinance disclosure ($150,000 at 4.25%)."
+    },
+    {
+      "id": "14-hud1-settlement",
+      "title": "HUD-1 Settlement Statement (completed sample)",
+      "publisher": "Covenant Real Estate Services (HUD form 1 sample)",
+      "url": "https://covenantreal.com/wp-content/uploads/2015/07/Sample-HUD.pdf",
+      "page": 1,
+      "dpi": 250,
+      "license": "Published completed sample of the public HUD-1 form",
+      "note": "Filled HUD-1 page 1: borrower/seller, loan number, settlement date, new loan amount and settlement charges."
+    },
+    {
+      "id": "15-urla-1003",
+      "title": "Uniform Residential Loan Application — completed refinance sample",
+      "publisher": "Freddie Mac (Form 65 / Fannie Mae Form 1003 sample)",
+      "url": "https://sf.freddiemac.com/docs/pdf/forms/refinance_urla.pdf",
+      "page": 5,
+      "dpi": 200,
+      "license": "Fannie Mae/Freddie Mac sample form distributed for illustration",
+      "note": "Page 5 (Section 4) carries the loan amount and property information; the borrower name is printed in the page footer."
+    },
+    {
+      "id": "16-grant-deed",
+      "title": "Grant Deed — California sample package",
+      "publisher": "DeedNetwork / uDeed sample document",
+      "url": "https://www.udeed.com/assets/files/deednetwork-grant-deed-trust-package-sample-california.pdf",
+      "page": 4,
+      "dpi": 200,
+      "license": "Sample document published for illustration (fictional parties)",
+      "note": "Filled grant deed transferring a property into a family trust: grantor, grantee, APN and street address."
+    },
+    {
+      "id": "17-dd214-airforce",
+      "title": "DD Form 214 — example in a VA education benefits packet",
+      "publisher": "SUNY Schenectady County Community College",
+      "url": "https://sunysccc.edu/PDF/Registrar/Examples-COE-DD214-NOBE.pdf",
+      "page": 4,
+      "dpi": 250,
+      "license": "Public example packet distributed by a state university",
+      "note": "Example DD-214 page in a COE/DD-214/NOBE packet; personal identifiers are redacted in the source."
+    },
+    {
+      "id": "18-paystub-gmu",
+      "title": "Earnings statement sample (Big Data Incorporated)",
+      "publisher": "George Mason University OIPS",
+      "url": "https://oips.gmu.edu/wp-content/uploads/2021/03/Pay-stub.pdf",
+      "page": 1,
+      "dpi": 200,
+      "license": "Public university sample pay stub (fictional data)",
+      "note": "One-page earnings statement with masked SSN, weekly pay period, gross, deductions and net."
+    },
+    {
+      "id": "19-paystub-nusd",
+      "title": "Classified employee pay stub — Newark Unified School District",
+      "publisher": "Newark Unified School District",
+      "url": "https://resources.finalsite.net/images/v1665078789/newarkunifiedorg/gcxi9nb444qlepa3mote/Classified-Pay-Stub-NUSD-sample.pdf",
+      "page": 1,
+      "dpi": 200,
+      "license": "Public school district sample pay stub (fictional employee)",
+      "note": "District payroll advice with pay period, issued date, total earnings, deductions and net pay."
+    },
+    {
+      "id": "20-w2-pitt",
+      "title": "Form W-2 — University of Pittsburgh sample",
+      "publisher": "University of Pittsburgh Payroll",
+      "url": "https://www.payroll.pitt.edu/sites/default/files/assets/Sample-W2.pdf",
+      "page": 1,
+      "dpi": 250,
+      "license": "Public university sample tax form (fictional data)",
+      "note": "Sample W-2 with employer EIN, employee SSN, wages and federal income tax withheld."
+    },
+    {
+      "id": "21-bank-cibc",
+      "title": "CIBC account statement — sample",
+      "publisher": "CIBC (sample statement distributed by a lender)",
+      "url": "https://lendboomerang.com/wp-content/uploads/2024/08/Bank-Statements-Sample.pdf",
+      "page": 1,
+      "dpi": 200,
+      "license": "Published sample statement (fictional account)",
+      "note": "Canadian statement for John Doe, account 888888, May 2024, opening -$336.85 and closing $6,495.66."
+    },
+    {
+      "id": "22-bank-bofa-business",
+      "title": "Bank of America business checking statement",
+      "publisher": "Bank of America (statement published by a customer organization)",
+      "url": "https://hascona.com/wp-content/uploads/simple-file-list/2025-05-May_Bank_Statement.pdf",
+      "page": 1,
+      "dpi": 200,
+      "license": "Customer-published statement; account number redacted in the source",
+      "note": "Eight-page business statement, page 1 summary: Houston Area Service Comm of N A, May 2025, opening $10,050.06, ending $10,396.19."
+    },
+    {
+      "id": "23-judgment-federal",
+      "title": "Federal default judgment — CCQ, LLC v. Salt City Construction",
+      "publisher": "U.S. District Court, Northern District of New York (GovInfo)",
+      "url": "https://www.govinfo.gov/content/pkg/USCOURTS-nynd-5_23-cv-01219/pdf/USCOURTS-nynd-5_23-cv-01219-0.pdf",
+      "page": 1,
+      "dpi": 250,
+      "license": "U.S. Government work — public domain",
+      "note": "One-page judgment with court, case number, parties and a $382,251.84 default judgment in black text."
     }
   ]
 }

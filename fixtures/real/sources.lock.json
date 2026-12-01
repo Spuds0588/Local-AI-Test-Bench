@@ -1,0 +1,76 @@
+{
+  "documents": {
+    "12-loan-estimate-fixed": {
+      "page": 2,
+      "renderedAt": "2026-12-01T18:09:52Z",
+      "sha256": "243551dbce6362e616328924eaf5b1818b734883d43ec91a73c160e5da52b385",
+      "url": "https://files.consumerfinance.gov/f/201403_cfpb_loan-estimate_fixed-rate-loan-sample-H24B.pdf"
+    },
+    "13-closing-disclosure-refi": {
+      "page": 2,
+      "renderedAt": "2026-12-01T18:09:52Z",
+      "sha256": "6c05ffba10741d55d5bdc6dd946eefc0873fd6088a19c3a24219fb2ed8aa341a",
+      "url": "https://files.consumerfinance.gov/f/201403_cfpb_closing-disclosure_cover-H25E.pdf"
+    },
+    "14-hud1-settlement": {
+      "page": 1,
+      "renderedAt": "2026-12-01T18:09:34Z",
+      "sha256": "93af8a601b152342808bf92c5c0e699e8b4f2d1b96fae16586dd96945560906f",
+      "url": "https://covenantreal.com/wp-content/uploads/2015/07/Sample-HUD.pdf"
+    },
+    "15-urla-1003": {
+      "page": 5,
+      "renderedAt": "2026-12-01T18:09:35Z",
+      "sha256": "56da8cdab769cc2e413673fbe4dc3c5456cb988eef09f6e91344fdff42edab94",
+      "url": "https://sf.freddiemac.com/docs/pdf/forms/refinance_urla.pdf"
+    },
+    "16-grant-deed": {
+      "page": 4,
+      "renderedAt": "2026-12-01T18:09:36Z",
+      "sha256": "d535de92ece29d15e793393ada8be4f622c83d2d0f8028e1eebf591c5e8de6ae",
+      "url": "https://www.udeed.com/assets/files/deednetwork-grant-deed-trust-package-sample-california.pdf"
+    },
+    "17-dd214-airforce": {
+      "page": 4,
+      "renderedAt": "2026-12-01T18:09:39Z",
+      "sha256": "11e194cf09f0dd8c6c82471e272c56e199877d11101600a075dcf2dcf4d756cf",
+      "url": "https://sunysccc.edu/PDF/Registrar/Examples-COE-DD214-NOBE.pdf"
+    },
+    "18-paystub-gmu": {
+      "page": 1,
+      "renderedAt": "2026-12-01T18:09:39Z",
+      "sha256": "d6ae652a903f3953983be8acf6c4f90325d8d6f8bbaf921f5580adef62e03526",
+      "url": "https://oips.gmu.edu/wp-content/uploads/2021/03/Pay-stub.pdf"
+    },
+    "19-paystub-nusd": {
+      "page": 1,
+      "renderedAt": "2026-12-01T18:09:40Z",
+      "sha256": "03fdb83fefa6f6f79e52623db68836cd7d1557e03684a251270bb5bd27e52d11",
+      "url": "https://resources.finalsite.net/images/v1665078789/newarkunifiedorg/gcxi9nb444qlepa3mote/Classified-Pay-Stub-NUSD-sample.pdf"
+    },
+    "20-w2-pitt": {
+      "page": 1,
+      "renderedAt": "2026-12-01T18:09:41Z",
+      "sha256": "a346fa66977d79e48df90571a1ad99d993251cdcc1bb744a1173388fcf8f301e",
+      "url": "https://www.payroll.pitt.edu/sites/default/files/assets/Sample-W2.pdf"
+    },
+    "21-bank-cibc": {
+      "page": 1,
+      "renderedAt": "2026-12-01T18:09:42Z",
+      "sha256": "20d614a11364af286555e6f9e1bea4a342bf48045247501dfab75072e713ff66",
+      "url": "https://lendboomerang.com/wp-content/uploads/2024/08/Bank-Statements-Sample.pdf"
+    },
+    "22-bank-bofa-business": {
+      "page": 1,
+      "renderedAt": "2026-12-01T18:09:43Z",
+      "sha256": "7eaa54c62a6dfb728b9b097ea0b611729615805dd34a31efd019095105d3ab2c",
+      "url": "https://hascona.com/wp-content/uploads/simple-file-list/2025-05-May_Bank_Statement.pdf"
+    },
+    "23-judgment-federal": {
+      "page": 1,
+      "renderedAt": "2026-12-01T18:09:44Z",
+      "sha256": "9b4b819164a06cfa0617c216a3d27350566e1f30dc96caabb97ab6f57792af2b",
+      "url": "https://www.govinfo.gov/content/pkg/USCOURTS-nynd-5_23-cv-01219/pdf/USCOURTS-nynd-5_23-cv-01219-0.pdf"
+    }
+  }
+}

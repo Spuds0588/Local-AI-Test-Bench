@@ -20,21 +20,31 @@ a static GitHub Pages site can serve them directly.
 
 ## Sample documents in `fixtures/real/`
 
-Eleven publicly published forms and statements are committed as OCR extraction fixtures. They are not
-bundled dependencies, and each remains the property of its publisher. `fixtures/real/sources.json`
+Twenty-three publicly published forms and statements are committed as OCR extraction fixtures. They are
+not bundled dependencies, and each remains the property of its publisher. `fixtures/real/sources.json`
 records the URL, page, retrieval date and license note for every file.
 
 | Document | Publisher | Status |
 |---|---|---|
-| Loan Estimate, Closing Disclosure, mortgage statement | Consumer Financial Protection Bureau | U.S. Government work — public domain |
+| Loan Estimates, Closing Disclosures, mortgage statement | Consumer Financial Protection Bureau | U.S. Government work — public domain |
+| HUD-1 settlement statement | Covenant Real Estate Services (public HUD form) | Published completed sample |
+| Uniform Residential Loan Application (Form 1003) | Freddie Mac / Fannie Mae | Sample form distributed for illustration |
 | Title commitment (Schedule A sample) | Wayne County Title / ALTA form | Published sample; ALTA form copyright remains with ALTA |
-| DD Form 214 (sample) | Virginia DHRM | Public sample form; identifiers redacted in the source |
+| Grant deed | DeedNetwork / uDeed | Published sample package (fictional parties) |
+| DD Form 214 (Virginia sample) | Virginia DHRM | Public sample form; identifiers redacted in the source |
+| DD Form 214 (Air Force example) | SUNY Schenectady | Public VA education packet; redacted example |
 | California wage statement | California Labor Commissioner's Office | State-published example |
 | Pay stub sample | UNC Chapel Hill Finance | Public university sample (fictional data) |
+| Pay stub sample | George Mason University OIPS | Public sample (fictional data) |
+| Pay stub sample | Newark Unified School District | Public sample (fictional employee) |
+| Form W-2 | University of Pittsburgh Payroll | Public sample (fictional data) |
 | UK bank statement | University of Exeter | Published example (fictional account) |
 | US statement of account | Impact Bank | Published dummy statement (fictional account) |
+| Canadian bank statement | CIBC (sample distributed by a lender) | Published sample (fictional account) |
+| Business bank statement | Bank of America (customer-published) | Published statement; account number redacted in the source |
 | SSA award letter | City of Cranston, RI | Public sample; amounts redacted in the source |
 | Writ of execution | LA County / California judicial forms | Published sample-forms packet |
+| Federal default judgment | U.S. District Court, N.D.N.Y. (GovInfo) | U.S. Government work — public domain |
 
 All personal data in these files is fictional or redacted. They are included only to measure
 extraction accuracy; the source URLs remain the canonical copies.

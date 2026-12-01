@@ -10,6 +10,7 @@
     "test:vision": "node tools/test-vision.mjs",
     "corpus:capture": "node tools/extraction-replay.mjs --refresh",
     "corpus:replay": "node tools/extraction-replay.mjs",
+    "corpus:synthetic": "node tools/extraction-replay.mjs",
     "corpus:baseline": "node tools/extraction-replay.mjs --baseline",
     "corpus:real": "node tools/extraction-replay.mjs --corpus real",
     "corpus:real:capture": "node tools/extraction-replay.mjs --corpus real --refresh",

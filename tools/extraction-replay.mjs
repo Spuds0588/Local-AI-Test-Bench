@@ -77,6 +77,12 @@ function loadCaptures() {
 
 async function capture() {
   const { createWorker } = await import('tesseract.js');
+  // `--only id1,id2` captures a subset and merges it into the existing file, so
+  // adding a document does not re-OCR the whole corpus.
+  const only = opt('only');
+  const wanted = only ? new Set(only.split(',').map(s => s.trim()).filter(Boolean)) : null;
+  const docs = wanted ? manifest.documents.filter(d => wanted.has(d.id)) : manifest.documents;
+  if (wanted && !docs.length) throw new Error(`--only matched no documents: ${only}`);
   // Keep the language download out of the repository; only captures.json is
   // committed. tesseract.js otherwise writes eng.traineddata into the cwd.
   const worker = await createWorker('eng', 1, {
@@ -84,7 +90,7 @@ async function capture() {
   });
   const documents = {};
   try {
-    for (const doc of manifest.documents) {
+    for (const doc of docs) {
       const { data } = await worker.recognize(path.join(corpus, doc.file));
       documents[doc.id] = {
         text: String(data.text || '').trim(),
@@ -96,9 +102,13 @@ async function capture() {
   } finally {
     await worker.terminate();
   }
+  let existing = {};
+  if (wanted && fs.existsSync(capturesPath)) {
+    try { existing = JSON.parse(fs.readFileSync(capturesPath, 'utf8')).documents || {}; } catch (e) { existing = {}; }
+  }
   const payload = {
     engine: 'tesseract.js@5.1.1', capturedAt: new Date().toISOString(),
-    documents,
+    documents: { ...existing, ...documents },
   };
   fs.writeFileSync(capturesPath, JSON.stringify(payload, null, 2) + '\n');
   return payload;

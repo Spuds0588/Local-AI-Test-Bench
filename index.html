@@ -1315,6 +1315,18 @@ tide tables still matter to the handful of boats that moor at the quay.
       reference_number: ['bnc#', 'bnc', 'reference number', 'reference no', 'ref no',
                          'claim number', 'claim no'],
       disability_onset_date: ['date became disabled', 'disability onset date', 'onset date'],
+      borrower_name:  ['borrower name', 'name and address of borrower', 'borrower'],
+      property_address: ['property address', 'property location', 'subject property address',
+                         'commonly known as', 'street address'],
+      settlement_charges: ['settlement charges to borrower', 'total settlement charges', 'settlement charges'],
+      property_value: ['appraised prop. value', 'property value', 'appraised value', 'estimated prop. value'],
+      grantor:        ['grantor'],
+      grantee:        ['grantee'],
+      apn:            ['apn', 'assessor parcel number', 'parcel number'],
+      primary_specialty: ['primary specialty', 'specialty'],
+      wages:          ['wages, tips, other comp', 'wages tips other compensation', 'wages'],
+      federal_tax_withheld: ['federal income tax withheld', 'federal tax withheld', 'federal withholding'],
+      case_number:    ['case number', 'case no', 'civil action number', 'docket number'],
       court:          ['court'],
       creditor_name:  ['original judgment creditor', 'judgment creditor', 'plaintiff', 'creditor'],
       debtor_name:    ['judgment debtor', 'defendant', 'debtor'],
@@ -1521,7 +1533,11 @@ tide tables still matter to the handful of boats that moor at the quay.
       // A scan can split a printed amount ("$21 1 ,000"); inside a currency-
       // marked run, spaces are never significant, so collapse them first.
       let s = String(text == null ? '' : text);
-      s = s.replace(/([$€£¥])[ \t]*(\d(?:[\d \t.,]*\d)?)/g, (m, sym, num) => sym + num.replace(/[ \t]+/g, ''));
+      // Collapse spaces only inside the integer part, where an OCR split like
+      // "$21 1 ,000" lives. The old whole-number collapse also swallowed a
+      // following integer ("$6,495.66 24 hours" became 6495.6624).
+      s = s.replace(/([$€£¥])[ \t]*(\d[\d \t]*)(?=[.,]\d)/g,
+        (m, sym, num) => sym + num.replace(/[ \t]+/g, '').trim());
       // A space is a legal thousands separator (1 234,56), so it is part of
       // the number rather than the boundary the other formats rely on.
       const re = /[-−(]?\s?(?:[$€£¥]|\b(?:USD|EUR|GBP|CHF|CAD)\b)?\s?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d{2})?|\d+(?:[.,'’]\d{3})*(?:[.,]\d{2})?)(?:\)|-)?/gi;
@@ -1785,6 +1801,303 @@ tide tables still matter to the handful of boats that moor at the quay.
       return tokens.join(' ').trim();
     }
 
+    function extractMonthNumber(name) {
+      const k = String(name == null ? '' : name).toLowerCase();
+      return EXTRACT_MONTHS[k.slice(0, 3)] || EXTRACT_MONTHS[k.slice(0, 4)] || null;
+    }
+
+    function extractIsoParts(y, mo, d) {
+      const Y = Number(y), M = Number(mo), D = Number(d);
+      if (!(Y >= 1900 && Y <= 2200) || !(M >= 1 && M <= 12) || !(D >= 1 && D <= 31)) return null;
+      return `${Y}-${String(M).padStart(2, '0')}-${String(D).padStart(2, '0')}`;
+    }
+
+    /* A bank statement's date is often printed as a period rather than a
+       labelled date: "For May 1 to May 31, 2024" or "1 November 2024 -
+       30 November 2024". Return the closing date of the period. */
+    function extractStatementPeriod(text) {
+      const s = String(text == null ? '' : text);
+      let m = s.match(/\b([A-Z][a-z]{2,8})\s+(\d{1,2})(?:,\s*(\d{4}))?\s*(?:to|through|until|[-–—])\s*([A-Z][a-z]{2,8})\s+(\d{1,2}),?\s+(\d{4})\b/i);
+      if (m) {
+        const v = extractIsoParts(m[6], extractMonthNumber(m[4]), m[5]);
+        if (v) return v;
+      }
+      m = s.match(/\b(\d{1,2})\s+([A-Z][a-z]{2,8})\s+(\d{4})\s*(?:to|through|until|[-–—])\s*(\d{1,2})\s+([A-Z][a-z]{2,8})\s+(\d{4})\b/i);
+      if (m) {
+        const v = extractIsoParts(m[6], extractMonthNumber(m[5]), m[4]);
+        if (v) return v;
+      }
+      return null;
+    }
+
+    /* Read the block under a label: values sit on the following line(s). Join
+       a name split by "and", and (for addresses) a street line to its
+       city/state line. Label continuations such as "address, and ZIP code"
+       are not values. */
+    function extractBlockText(lines, labelRe, options) {
+      const joinAddress = !!(options && options.joinAddress);
+      for (let i = 0; i < lines.length; i++) {
+        if (!labelRe.test(lines[i])) continue;
+        let rest = extractHeaderClean(String(lines[i]).replace(labelRe, ''))
+          .replace(/^[\s:.,]+/, '').replace(/^Street\s+/i, '')
+          .replace(/\s+Unit\s*#?\s*$/i, '').trim();
+        // "Employer's name, address, and ZIP code" leaves the rest of the
+        // label behind; the value is on the next line, not in that fragment.
+        if (/\b(?:name and address|address|zip|code|property location|settlement)\b/i.test(rest)) rest = '';
+        rest = rest.replace(/^MORE\b[:\s]*/i, '').replace(/^Name[:\s]+/i, '').trim();
+        const parts = [];
+        if (rest && !/^[A-Z]?\.?$/.test(rest)) parts.push(rest);
+        for (let j = i + 1; j < Math.min(i + 4, lines.length); j++) {
+          const s = extractHeaderClean(lines[j]);
+          if (!s) continue;
+          if (!parts.length) { parts.push(s); continue; }
+          const prev = parts[parts.length - 1];
+          if (/and$/i.test(prev) || (joinAddress && /^[A-Z][A-Za-z .]+,?\s+[A-Z]{2}\s+\d{5}/.test(s))) parts.push(s);
+          else break;
+        }
+        const value = parts.join(' ').replace(/\s+,/g, ',').replace(/\s+/g, ' ').trim();
+        if (value && !extractLabelLike(value)) return value;
+      }
+      return null;
+    }
+
+    /* The company that leads a payroll advice or tax form is often unlabelled.
+       Match a legal suffix rather than "the first line", which is usually an
+       address or a form title. */
+    function extractOrgName(lines) {
+      const suffix = /\b(?:Incorporated|Inc\.?|LLC|L\.L\.C\.?|Ltd\.?|Corp\.?|Corporation|Company|University|College|School District|District|Bank|Credit Union|Hospital|Authority)\b/i;
+      const bad = /^(?:employer|employee|total|taxes|deductions|contributions|description|amount|page|account|statement|date|summary)\b/i;
+      for (const raw of lines.slice(0, 14)) {
+        const line = extractHeaderClean(String(raw).replace(/\s+\d[\d.\-]{4,}\s*:?\s*$/, ''));
+        if (line.length < 3 || line.length > 80 || bad.test(line)) continue;
+        if (/employer use only|control number/i.test(line)) continue;
+        if (extractMoneyTokens(line).length || extractIsoDate(line)) continue;
+        const m = line.match(/\b(?:[A-Z][A-Za-z.&'’-]*\s+){0,6}(?:Incorporated|Inc\.?|LLC|L\.L\.C\.?|Ltd\.?|Corp\.?|Corporation|Company|University|College|School District|District|Bank|Credit Union|Hospital|Authority)\b/);
+        if (m) {
+          const name = m[0].replace(/\s+/g, ' ').trim();
+          if (!/^(?:Corp|Inc|Ltd)\.?$/i.test(name)) return name;
+        }
+        if (suffix.test(line)) return line;
+      }
+      return null;
+    }
+
+    /* A statement's account holder is sometimes printed above its address
+       block rather than beside a label. */
+    function extractAddressOwner(lines) {
+      const addr = /^\d{1,6}\s+[A-Z0-9].*\b(?:ST|STREET|AVE|AVENUE|RD|ROAD|DR|DRIVE|LN|LANE|BLVD|WAY|CT|COURT)\b/i;
+      for (let i = 1; i < lines.length; i++) {
+        if (!addr.test(lines[i])) continue;
+        for (let j = i - 1; j >= Math.max(0, i - 3); j--) {
+          const prev = extractHeaderClean(lines[j]).replace(/\s*[.·]+$/, '');
+          if (!prev || /^[^A-Za-z0-9]+$/.test(prev) || /=/.test(prev)) continue;
+          if (/^[A-Z0-9 .,&'’-]{3,60}$/.test(prev) && !extractLabelLike(prev)) return prev;
+          break;
+        }
+      }
+      return null;
+    }
+
+    /* A HUD-1 prints three columns of block values, which OCR flattens into one
+       line: "John F. Doe and Joe S. Title Bank of Roanoke". The borrower ends
+       at "and", the lender has a bank suffix, and the property ends at the
+       settlement-agent name. */
+    function extractHudBlocks(lines) {
+      const out = {};
+      for (let i = 0; i < lines.length; i++) {
+        if (/Name and Address of Borrower/i.test(lines[i])) {
+          const next = String(lines[i + 1] || '');
+          const m = next.match(/^(.+?\band)\b/i);
+          if (m) {
+            let name = extractHeaderClean(m[1]);
+            const after = extractHeaderClean(lines[i + 2] || '');
+            if (after && !/address|location|settlement|seller|lender/i.test(after)) name += ' ' + after;
+            out.borrower_name = name;
+          }
+        }
+        if (/Name and Address of Lender/i.test(lines[i])) {
+          const next = String(lines[i + 1] || '');
+          const ofBank = next.match(/\bBank of [A-Z][A-Za-z .&'’-]+/);
+          if (ofBank) {
+            out.lender = ofBank[0].replace(/\s+/g, ' ').trim();
+          } else {
+            const names = [...next.matchAll(/\b[A-Z][A-Za-z.&'’-]*(?:\s+[A-Z][A-Za-z.&'’-]*){0,2}\s+(?:Bank|Mortgage|Credit Union|Lending|Financial|Savings)/g)];
+            const hit = names[names.length - 1];
+            if (hit) out.lender = hit[0].replace(/\s+/g, ' ').trim();
+          }
+        }
+        if (/Property Location/i.test(lines[i])) {
+          const next = String(lines[i + 1] || '');
+          let street = next.split(/\s{2,}/)[0];
+          const cut = street.match(/^(.*?)\s+(?:Covenant|All Real|Allegiance|Title|Settlement|Escrow)\b/i);
+          if (cut) street = cut[1];
+          const city = String(lines[i + 2] || '').match(/^([A-Z][A-Za-z .]+,\s*[A-Z]{2}\s+\d{5})/);
+          out.property_address = city ? `${street.trim()}, ${city[1]}` : street.trim();
+        }
+      }
+      return out;
+    }
+
+    function extractMaskedSsn(text) {
+      const m = String(text == null ? '' : text).match(/\b((?:X{3}|\*{3})[-–](?:X{2}|\*{2})[-–]\d{4})\b/i);
+      return m ? m[1].replace(/[–—]/g, '-').toUpperCase() : null;
+    }
+
+    /* Pay dates are printed in a header row with the value on the next line,
+       or beside ISSUED on a payroll advice. The last date on that line is the
+       pay date. */
+    function extractPayDate(lines, locale) {
+      for (let i = 0; i < lines.length; i++) {
+        const issued = String(lines[i]).match(/\bISSUED\b[^\n]*?(\d{1,2}\/\d{1,2}\/\d{2,4})/i);
+        if (issued) {
+          const v = extractIsoDate(issued[1], { locale: locale || 'US' });
+          if (v) return v;
+        }
+        if (!/pay\s*date/i.test(lines[i])) continue;
+        for (let j = i + 1; j < Math.min(i + 4, lines.length); j++) {
+          const dates = String(lines[j]).match(/\b(?:[A-Z][a-z]{2,8}\s+\d{1,2},?\s+\d{4}|\d{1,2}\/\d{1,2}\/\d{2,4})\b/g);
+          if (dates && dates.length) {
+            const v = extractIsoDate(dates[dates.length - 1], { locale: locale || 'US' });
+            if (v) return v;
+          }
+        }
+      }
+      return null;
+    }
+
+    /* The employee name is the first tokens of the row under the employee
+       header, before an id or a rate. */
+    function extractPayeeName(lines) {
+      for (let i = 0; i < lines.length; i++) {
+        if (/Employee\s+Info/i.test(lines[i])) {
+          const next = extractHeaderClean(lines[i + 1] || '');
+          const name = next.replace(/\(.*$/, '').trim();
+          if (name && !/\d/.test(name) && name.split(/\s+/).length <= 5) return name;
+        }
+        if (/Employee['’]?s\s+name/i.test(lines[i])) {
+          const block = extractBlockText(lines, /Employee['’]?s\s+name/i);
+          if (block) return block;
+        }
+        if (/Employee\s+Name/i.test(lines[i]) && !/Employee\s+ID/i.test(lines[i + 1] || '')) {
+          const next = extractHeaderClean(lines[i + 1] || '');
+          const name = next.split(/\s{2,}|\s+(?=\d)/)[0].trim();
+          if (name && !/\d/.test(name) && name.split(/\s+/).length <= 4) return name;
+        }
+      }
+      return null;
+    }
+
+    /* The gross/net summary bar prints its six amounts in one row under a
+       header that contains "Net Pay". The printed order is YTD gross, YTD
+       deductions, YTD net, current gross, current deductions, current net. */
+    function extractPaySummary(lines) {
+      const out = {};
+      for (let i = 0; i < lines.length - 1; i++) {
+        if (!/net\s*pay/i.test(lines[i])) continue;
+        const toks = extractMoneyTokens(lines[i + 1]);
+        if (toks.length >= 6) {
+          out.gross_pay = toks[toks.length - 3].value;
+          out.net_pay = toks[toks.length - 1].value;
+        } else if (toks.length >= 2) {
+          out.net_pay = toks[toks.length - 1].value;
+        }
+        if (out.net_pay != null) return out;
+      }
+      return out;
+    }
+
+    /* W-2 boxes pair labels and values across two lines: "1 Wages ... 2
+       Federal ..." then "44629.35 7631.62". */
+    function extractW2Boxes(lines) {
+      const out = {};
+      for (let i = 0; i < lines.length - 1; i++) {
+        if (!/\b1\s+Wages\b/i.test(lines[i]) || !/\b2\s+Federal/i.test(lines[i])) continue;
+        const toks = extractMoneyTokens(lines[i + 1]);
+        if (toks.length >= 2) {
+          out.wages = toks[0].value;
+          out.federal_tax_withheld = toks[1].value;
+          break;
+        }
+      }
+      const employer = extractBlockText(lines, /Employer['’]?s\s+name/i);
+      if (employer) out.employer = employer;
+      const employee = extractBlockText(lines, /Employee['’]?s\s+name/i);
+      if (employee) out.employee_name = employee;
+      const ssn = extractMaskedSsn(lines.join('\n'));
+      if (ssn) out.ssn = ssn;
+      return out;
+    }
+
+    /* A recorded deed names its parties inside the conveying sentence. */
+    function extractDeedParties(ocrText) {
+      const text = String(ocrText == null ? '' : ocrText).replace(/\s+/g, ' ');
+      const out = {};
+      const grantor = text.match(/([A-Z][A-Za-z.'’&-]+(?:\s+[A-Z][A-Za-z.'’&-]+){0,4}(?:\s+and\s+[A-Z][A-Za-z.'’&-]+(?:\s+[A-Z][A-Za-z.'’&-]+){0,4})?)\s*,?\s*(?:husband and wife,? as community property,?\s*)?GRANTOR\b/);
+      if (grantor) out.grantor = grantor[1].replace(/\s+/g, ' ').trim();
+      const grantee = text.match(/grant\(s\)\s+to\s+(.+?),?\s+GRANTEE\b/);
+      if (grantee) out.grantee = grantee[1].replace(/\s+/g, ' ').trim();
+      return out;
+    }
+
+    function extractCaseNumber(text) {
+      const m = String(text == null ? '' : text).match(/\b\d{1,2}:\d{2}-[A-Za-z]{2,4}-\d{2,6}\b/);
+      if (!m) return null;
+      // Court dockets are zero-padded in some systems (5:23-cv-01219) and not
+      // in the printed caption (5:23-cv-1219); the number is the same.
+      return m[0].replace(/(\d{1,2}:\d{2}-[A-Za-z]{2,4}-)0+(\d)/, '$1$2');
+    }
+
+    function extractJudgmentAmount(text) {
+      const m = String(text == null ? '' : text).match(/\bin the amount of\s*([$€£¥]\s?-?[\d,]*\d\.\d{2})/i);
+      if (!m) return null;
+      const toks = extractMoneyTokens(m[1]);
+      return toks.length ? toks[0].value : null;
+    }
+
+    /* Court captions put the party above its role label: "CCQ, LLC" then
+       "Plaintiff", with "vs." and "and ..." lines in between. */
+    function extractPartyBefore(lines, labelRe) {
+      for (let i = 1; i < lines.length; i++) {
+        if (!labelRe.test(lines[i].trim())) continue;
+        for (let j = i - 1; j >= 0; j--) {
+          const s = extractHeaderClean(lines[j]);
+          if (!s || /[:]$/.test(s) || /address/i.test(s)) continue;
+          if (/\b(?:court|county|division|state of)\b/i.test(s)) continue;
+          if (/\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b/.test(s) || /^\d/.test(s)) continue;
+          if (/^(?:vs\.?|and\b|case\b|plaintiff\b|defendant\b)/i.test(s)) continue;
+          return s;
+        }
+      }
+      return null;
+    }
+
+    /* "DEFENDANT: Dale Dallas, et al" prints the party on the label line. */
+    function extractPartySameLine(lines, labelRe) {
+      for (const line of lines) {
+        const m = String(line).match(labelRe);
+        if (!m) continue;
+        let rest = extractHeaderClean(String(line).slice(m.index + m[0].length)).replace(/^[\s:.,]+/, '');
+        if (!rest || rest.includes(':')) continue;
+        rest = rest.replace(/[,;]?\s+et\s+al\.?$/i, '').trim();
+        if (!rest || /^\d/.test(rest) || /\b[A-Z]{2}\s+\d{5}\b/.test(rest)) continue;
+        if (!/\b(?:court|county|address)\b/i.test(rest) && rest.split(/\s+/).length <= 6) return rest;
+      }
+      return null;
+    }
+
+    function extractCourtCaption(lines) {
+      for (let i = 0; i < lines.length; i++) {
+        if (!/\b(?:district|superior|circuit|supreme|county|family|probate)\s+court\b/i.test(lines[i])) continue;
+        let name = extractHeaderClean(lines[i]);
+        const next = extractHeaderClean(lines[i + 1] || '');
+        if (/^(?:NORTHERN|SOUTHERN|EASTERN|WESTERN|CENTRAL|DISTRICT|COUNTY)\b/i.test(next) && !/judgment/i.test(next)) {
+          name += ' ' + next;
+        }
+        return name;
+      }
+      return null;
+    }
+
     /* The vendor is whatever leads the page and is not a title, an address, a
        date, an id or a money line. */
     function extractHeaderLine(lines) {
@@ -1815,12 +2128,84 @@ tide tables still matter to the handful of boats that moor at the quay.
         seen.add(field);
         out.push({ field, value, confidence, source: source || '' });
       };
+      // Party names are printed above their role labels; a label-pass reading
+      // would take the next line ("VS.") or the court caption as the party.
+      const LABEL_FREE = new Set(['creditor_name', 'debtor_name', 'grantor', 'grantee']);
 
       // 1. Printed labels are the strongest evidence. The locale comes from
       // the document's currency so an ambiguous 03/04/2026 has one reading.
       const currency = extractCurrency(ocrText);
       const locale = currency === 'USD' || currency === 'CAD' ? 'US' : (currency ? 'EU' : null);
+
+      // 0. Record layouts whose values are not beside their labels. These are
+      // added before the label pass so a header row ("Employee Info SSN Pay
+      // Period") or a role printed after the name cannot win. Every block is
+      // gated on a field the invoice schema does not contain, so the synthetic
+      // corpus never takes this path.
+      const addShape = (field, value, source) => {
+        if (props[field] && value != null && value !== '') add(field, value, 'high', source);
+      };
+      const statementSpec = props.statement_date || {};
+      if (statementSpec.pick === 'period_end') {
+        addShape('statement_date', extractStatementPeriod(ocrText), 'closing date of the statement period');
+      }
+      if (props.ssn) addShape('ssn', extractMaskedSsn(ocrText), 'masked SSN on the document');
+      if (props.pay_date) addShape('pay_date', extractPayDate(lines, locale), 'pay date header');
+      if (props.employer && !(props.wages || props.federal_tax_withheld)) {
+        addShape('employer', extractOrgName(lines), 'organisation name in the header');
+      }
+      if (props.employee_name) addShape('employee_name', extractPayeeName(lines), 'employee name under its header');
+      if (props.account_holder) addShape('account_holder', extractAddressOwner(lines), 'name above the address block');
+      if (props.grantor || props.grantee) {
+        const deed = extractDeedParties(ocrText);
+        addShape('grantor', deed.grantor, 'grantor in the conveying sentence');
+        addShape('grantee', deed.grantee, 'grantee in the conveying sentence');
+      }
+      if (props.creditor_name) addShape('creditor_name',
+        extractPartyBefore(lines, /^plaintiff\b/i) || extractPartySameLine(lines, /^plaintiff\b/i),
+        'party on or above the Plaintiff label');
+      if (props.debtor_name) addShape('debtor_name',
+        extractPartyBefore(lines, /^defendants?\b/i) || extractPartySameLine(lines, /^defendants?\b/i),
+        'party on or above the Defendant label');
+      if (props.court) addShape('court', extractCourtCaption(lines), 'court caption');
+      if (props.case_number) addShape('case_number', extractCaseNumber(ocrText), 'case number');
+      if (props.judgment_amount) addShape('judgment_amount', extractJudgmentAmount(ocrText), 'amount in the ordering paragraph');
+      if (props.wages || props.federal_tax_withheld) {
+        const w2 = extractW2Boxes(lines);
+        addShape('wages', w2.wages, 'W-2 box 1');
+        addShape('federal_tax_withheld', w2.federal_tax_withheld, 'W-2 box 2');
+        addShape('employer', w2.employer, 'W-2 employer block');
+        addShape('employee_name', w2.employee_name, 'W-2 employee block');
+        addShape('ssn', w2.ssn, 'W-2 employee SSN');
+      }
+      if (props.net_pay && /YTD\s+Net\s+Pay/i.test(ocrText)) {
+        const pay = extractPaySummary(lines);
+        addShape('gross_pay', pay.gross_pay, 'current gross in the summary bar');
+        addShape('net_pay', pay.net_pay, 'current net in the summary bar');
+      }
+      if (/HUD-1|Settlement Statement/i.test(ocrText)) {
+        const hud = extractHudBlocks(lines);
+        addShape('borrower_name', hud.borrower_name, 'HUD-1 borrower block');
+        addShape('lender', hud.lender, 'HUD-1 lender block');
+        addShape('property_address', hud.property_address, 'HUD-1 property block');
+      }
+      if (props.borrower_name) {
+        addShape('borrower_name',
+          extractBlockText(lines, /Borrower\s+Name/i) ||
+          extractBlockText(lines, /Name and Address of Borrower/i),
+          'borrower name block');
+      }
+      if (props.property_address) {
+        addShape('property_address',
+          extractBlockText(lines, /Property\s+Address/i) ||
+          extractBlockText(lines, /commonly known as/i) ||
+          extractBlockText(lines, /Property\s+Location/i, { joinAddress: true }),
+          'property address block');
+      }
+      if (props.apn) addShape('apn', extractBlockText(lines, /\bAPN\b/i), 'APN label');
+      if (props.lender) addShape('lender', extractBlockText(lines, /Name and Address of Lender/i), 'lender block');
       Object.keys(props).forEach(field => {
+        if (LABEL_FREE.has(field)) return;
         const spec = props[field] || {};
         const kind = spec.type || (spec.properties ? 'object' : (spec.items ? 'array' : null));
         if (kind === 'object' || kind === 'array') return;
@@ -1893,10 +2278,11 @@ tide tables still matter to the handful of boats that moor at the quay.
       // "Debtor #1 Debtor #2" is a column heading, not a party name.
       const SHAPE_ONLY = new Set(['court', 'agency', 'branch', 'character_of_service', 'station',
         'separation_date', 'account_number', 'account_holder', 'lender', 'employer',
-        'closing_balance', 'loan_id', 'creditor_name', 'debtor_name']);
+        'closing_balance', 'loan_id', 'creditor_name', 'debtor_name', 'grantor', 'grantee',
+        'judgment_amount']);
       if (!invoicey) {
         Object.keys(props).forEach(field => {
-          if (seen.has(field) || SHAPE_ONLY.has(field)) return;
+          if (seen.has(field) || SHAPE_ONLY.has(field) || LABEL_FREE.has(field)) return;
           const spec = props[field] || {};
           const kind = spec.type || (spec.properties ? 'object' : (spec.items ? 'array' : null));
           if (kind === 'object' || kind === 'array') return;
@@ -1931,6 +2317,15 @@ tide tables still matter to the handful of boats that moor at the quay.
       if (props.account_holder && !seen.has('account_holder')) {
         const line = extractPersonLine(lines);
         if (line) add('account_holder', line, 'high', line);
+      }
+      if (props.closing_balance && !seen.has('closing_balance')) {
+        // The closing line often puts "= amount" after the date; read the last
+        // amount on that line before falling back to the balance column.
+        const line = lines.find(l => /closing\s+balance/i.test(l) && extractMoneyTokens(l).length);
+        if (line) {
+          const toks = extractMoneyTokens(line);
+          add('closing_balance', toks[toks.length - 1].value, 'high', line);
+        }
       }
       if (props.closing_balance && !seen.has('closing_balance')) {
         // A running-balance statement prints no "closing balance" label; the

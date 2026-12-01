@@ -12,14 +12,37 @@
       "note": "CFPB H-24(C) completed Loan Estimate. Dense three-column disclosure, not an invoice layout.",
       "schema": {
         "type": "object",
-        "required": ["lender", "loan_id", "document_date", "loan_amount", "interest_rate", "monthly_payment"],
+        "required": [
+          "lender",
+          "loan_id",
+          "document_date",
+          "loan_amount",
+          "interest_rate",
+          "monthly_payment"
+        ],
         "properties": {
-          "lender": { "type": "string" },
-          "loan_id": { "type": "string" },
-          "document_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-          "loan_amount": { "type": "number", "minimum": 0 },
-          "interest_rate": { "type": "number", "minimum": 0 },
-          "monthly_payment": { "type": "number", "minimum": 0 }
+          "lender": {
+            "type": "string"
+          },
+          "loan_id": {
+            "type": "string"
+          },
+          "document_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "loan_amount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "interest_rate": {
+            "type": "number",
+            "minimum": 0
+          },
+          "monthly_payment": {
+            "type": "number",
+            "minimum": 0
+          }
         }
       },
       "expected": {
@@ -39,15 +62,42 @@
       "note": "CFPB H-25(B) completed Closing Disclosure. Same family as the Loan Estimate, different layout and values.",
       "schema": {
         "type": "object",
-        "required": ["lender", "loan_id", "document_date", "loan_amount", "interest_rate", "monthly_payment", "closing_costs"],
+        "required": [
+          "lender",
+          "loan_id",
+          "document_date",
+          "loan_amount",
+          "interest_rate",
+          "monthly_payment",
+          "closing_costs"
+        ],
         "properties": {
-          "lender": { "type": "string" },
-          "loan_id": { "type": "string" },
-          "document_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-          "loan_amount": { "type": "number", "minimum": 0 },
-          "interest_rate": { "type": "number", "minimum": 0 },
-          "monthly_payment": { "type": "number", "minimum": 0 },
-          "closing_costs": { "type": "number", "minimum": 0 }
+          "lender": {
+            "type": "string"
+          },
+          "loan_id": {
+            "type": "string"
+          },
+          "document_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "loan_amount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "interest_rate": {
+            "type": "number",
+            "minimum": 0
+          },
+          "monthly_payment": {
+            "type": "number",
+            "minimum": 0
+          },
+          "closing_costs": {
+            "type": "number",
+            "minimum": 0
+          }
         }
       },
       "expected": {
@@ -68,13 +118,33 @@
       "note": "CFPB periodic mortgage statement. Amount due and payoff figures appear several times, so the reader must not pick a decoy.",
       "schema": {
         "type": "object",
-        "required": ["account_number", "statement_date", "principal_balance", "amount_due", "due_date"],
+        "required": [
+          "account_number",
+          "statement_date",
+          "principal_balance",
+          "amount_due",
+          "due_date"
+        ],
         "properties": {
-          "account_number": { "type": "string" },
-          "statement_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-          "principal_balance": { "type": "number", "minimum": 0 },
-          "amount_due": { "type": "number", "minimum": 0 },
-          "due_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+          "account_number": {
+            "type": "string"
+          },
+          "statement_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "principal_balance": {
+            "type": "number",
+            "minimum": 0
+          },
+          "amount_due": {
+            "type": "number",
+            "minimum": 0
+          },
+          "due_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
         }
       },
       "expected": {
@@ -93,12 +163,26 @@
       "note": "ALTA Commitment Schedule A. Labels sit inside numbered clauses and legal boilerplate, with the value on the next line.",
       "schema": {
         "type": "object",
-        "required": ["title_company", "effective_date", "proposed_insured", "vested_owner"],
+        "required": [
+          "title_company",
+          "effective_date",
+          "proposed_insured",
+          "vested_owner"
+        ],
         "properties": {
-          "title_company": { "type": "string" },
-          "effective_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-          "proposed_insured": { "type": "string" },
-          "vested_owner": { "type": "string" }
+          "title_company": {
+            "type": "string"
+          },
+          "effective_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "proposed_insured": {
+            "type": "string"
+          },
+          "vested_owner": {
+            "type": "string"
+          }
         }
       },
       "expected": {
@@ -116,12 +200,26 @@
       "note": "Scanned DD-214 with form-item labels (2., 8b., 12b., 24.) and redacted personal identifiers.",
       "schema": {
         "type": "object",
-        "required": ["branch", "separation_date", "station", "character_of_service"],
+        "required": [
+          "branch",
+          "separation_date",
+          "station",
+          "character_of_service"
+        ],
         "properties": {
-          "branch": { "type": "string" },
-          "separation_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-          "station": { "type": "string" },
-          "character_of_service": { "type": "string" }
+          "branch": {
+            "type": "string"
+          },
+          "separation_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "station": {
+            "type": "string"
+          },
+          "character_of_service": {
+            "type": "string"
+          }
         }
       },
       "expected": {
@@ -139,13 +237,31 @@
       "note": "California itemized wage statement: masked SSN, hourly earnings, deductions, gross and net.",
       "schema": {
         "type": "object",
-        "required": ["employer", "employee_name", "ssn", "gross_pay", "net_pay"],
+        "required": [
+          "employer",
+          "employee_name",
+          "ssn",
+          "gross_pay",
+          "net_pay"
+        ],
         "properties": {
-          "employer": { "type": "string" },
-          "employee_name": { "type": "string" },
-          "ssn": { "type": "string" },
-          "gross_pay": { "type": "number", "minimum": 0 },
-          "net_pay": { "type": "number", "minimum": 0 }
+          "employer": {
+            "type": "string"
+          },
+          "employee_name": {
+            "type": "string"
+          },
+          "ssn": {
+            "type": "string"
+          },
+          "gross_pay": {
+            "type": "number",
+            "minimum": 0
+          },
+          "net_pay": {
+            "type": "number",
+            "minimum": 0
+          }
         }
       },
       "expected": {
@@ -164,11 +280,25 @@
       "note": "University pay advice with a two-column current/YTD layout; the net figure shares a line with the deductions total.",
       "schema": {
         "type": "object",
-        "required": ["pay_date", "gross_pay", "net_pay"],
+        "required": [
+          "pay_date",
+          "gross_pay",
+          "net_pay"
+        ],
         "properties": {
-          "pay_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-          "gross_pay": { "type": "number", "minimum": 0 },
-          "net_pay": { "type": "number", "minimum": 0, "pick": "last" }
+          "pay_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "gross_pay": {
+            "type": "number",
+            "minimum": 0
+          },
+          "net_pay": {
+            "type": "number",
+            "minimum": 0,
+            "pick": "last"
+          }
         }
       },
       "expected": {
@@ -185,12 +315,27 @@
       "note": "GBP statement with an unlabelled account-holder block, a sort code, and a closing balance in a running-balance column.",
       "schema": {
         "type": "object",
-        "required": ["account_holder", "account_number", "statement_date", "closing_balance"],
+        "required": [
+          "account_holder",
+          "account_number",
+          "statement_date",
+          "closing_balance"
+        ],
         "properties": {
-          "account_holder": { "type": "string" },
-          "account_number": { "type": "string" },
-          "statement_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-          "closing_balance": { "type": "number", "minimum": 0 }
+          "account_holder": {
+            "type": "string"
+          },
+          "account_number": {
+            "type": "string"
+          },
+          "statement_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "closing_balance": {
+            "type": "number",
+            "minimum": 0
+          }
         }
       },
       "expected": {
@@ -208,12 +353,27 @@
       "note": "Scanned US statement image with no text layer: named account holder, opening and ending balances.",
       "schema": {
         "type": "object",
-        "required": ["account_holder", "account_number", "opening_balance", "closing_balance"],
+        "required": [
+          "account_holder",
+          "account_number",
+          "opening_balance",
+          "closing_balance"
+        ],
         "properties": {
-          "account_holder": { "type": "string" },
-          "account_number": { "type": "string" },
-          "opening_balance": { "type": "number", "minimum": 0 },
-          "closing_balance": { "type": "number", "minimum": 0 }
+          "account_holder": {
+            "type": "string"
+          },
+          "account_number": {
+            "type": "string"
+          },
+          "opening_balance": {
+            "type": "number",
+            "minimum": 0
+          },
+          "closing_balance": {
+            "type": "number",
+            "minimum": 0
+          }
         }
       },
       "expected": {
@@ -231,12 +391,27 @@
       "note": "Scanned SSA disability benefit letter. The monthly amount is redacted, so the amount is not scored; the letter date, BNC reference and onset date are.",
       "schema": {
         "type": "object",
-        "required": ["agency", "document_date", "reference_number", "disability_onset_date"],
+        "required": [
+          "agency",
+          "document_date",
+          "reference_number",
+          "disability_onset_date"
+        ],
         "properties": {
-          "agency": { "type": "string" },
-          "document_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-          "reference_number": { "type": "string" },
-          "disability_onset_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+          "agency": {
+            "type": "string"
+          },
+          "document_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "reference_number": {
+            "type": "string"
+          },
+          "disability_onset_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
         }
       },
       "expected": {
@@ -254,12 +429,26 @@
       "note": "Filled California writ-of-execution attachment: court caption, plaintiff and defendant, and the total judgment line.",
       "schema": {
         "type": "object",
-        "required": ["court", "creditor_name", "debtor_name", "judgment_amount"],
+        "required": [
+          "court",
+          "creditor_name",
+          "debtor_name",
+          "judgment_amount"
+        ],
         "properties": {
-          "court": { "type": "string" },
-          "creditor_name": { "type": "string" },
-          "debtor_name": { "type": "string" },
-          "judgment_amount": { "type": "number", "minimum": 0 }
+          "court": {
+            "type": "string"
+          },
+          "creditor_name": {
+            "type": "string"
+          },
+          "debtor_name": {
+            "type": "string"
+          },
+          "judgment_amount": {
+            "type": "number",
+            "minimum": 0
+          }
         }
       },
       "expected": {
@@ -267,6 +456,515 @@
         "creditor_name": "Paris Parker",
         "debtor_name": "Dale Dallas",
         "judgment_amount": 5000
+      }
+    },
+    {
+      "id": "12-loan-estimate-fixed",
+      "file": "12-loan-estimate-fixed.png",
+      "class": "mortgage_disclosure",
+      "split": "heldout",
+      "note": "CFPB H-24(B) fixed-rate Loan Estimate. Same form family as 01 but a different layout and loan terms; page 2 of the PDF.",
+      "schema": {
+        "type": "object",
+        "required": [
+          "lender",
+          "loan_id",
+          "document_date",
+          "loan_amount",
+          "interest_rate",
+          "monthly_payment"
+        ],
+        "properties": {
+          "lender": {
+            "type": "string"
+          },
+          "loan_id": {
+            "type": "string"
+          },
+          "document_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "loan_amount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "interest_rate": {
+            "type": "number",
+            "minimum": 0
+          },
+          "monthly_payment": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "expected": {
+        "lender": "FICUS BANK",
+        "loan_id": "123456789",
+        "document_date": "2013-02-15",
+        "loan_amount": 162000,
+        "interest_rate": 3.875,
+        "monthly_payment": 761.78
+      }
+    },
+    {
+      "id": "13-closing-disclosure-refi",
+      "file": "13-closing-disclosure-refi.png",
+      "class": "mortgage_disclosure",
+      "split": "heldout",
+      "note": "CFPB H-25(E) refinance Closing Disclosure: a different loan purpose from 02, with lender credits folded into the closing-costs line.",
+      "schema": {
+        "type": "object",
+        "required": [
+          "lender",
+          "loan_id",
+          "document_date",
+          "loan_amount",
+          "interest_rate",
+          "monthly_payment",
+          "closing_costs"
+        ],
+        "properties": {
+          "lender": {
+            "type": "string"
+          },
+          "loan_id": {
+            "type": "string"
+          },
+          "document_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "loan_amount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "interest_rate": {
+            "type": "number",
+            "minimum": 0
+          },
+          "monthly_payment": {
+            "type": "number",
+            "minimum": 0
+          },
+          "closing_costs": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "expected": {
+        "lender": "Ficus Bank",
+        "loan_id": "123456789",
+        "document_date": "2013-04-15",
+        "loan_amount": 150000,
+        "interest_rate": 4.25,
+        "monthly_payment": 737.91,
+        "closing_costs": 5757.57
+      }
+    },
+    {
+      "id": "14-hud1-settlement",
+      "file": "14-hud1-settlement.png",
+      "class": "mortgage_settlement",
+      "split": "heldout",
+      "note": "Completed HUD-1 page 1: three-column borrower/seller summary with numbered lines, a lender block and a settlement charge total.",
+      "schema": {
+        "type": "object",
+        "required": [
+          "borrower_name",
+          "lender",
+          "loan_amount",
+          "settlement_charges"
+        ],
+        "properties": {
+          "borrower_name": {
+            "type": "string"
+          },
+          "lender": {
+            "type": "string"
+          },
+          "property_address": {
+            "type": "string"
+          },
+          "loan_amount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "settlement_charges": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "expected": {
+        "borrower_name": "John F. Doe and Jane E. Doe",
+        "lender": "Bank of Roanoke",
+        "property_address": "1425 XYZ Lane, Roanoke, VA 24015",
+        "loan_amount": 100000,
+        "settlement_charges": 7427.47
+      }
+    },
+    {
+      "id": "15-urla-1003",
+      "file": "15-urla-1003.png",
+      "class": "mortgage_application",
+      "split": "heldout",
+      "note": "Freddie Mac/Fannie Mae Form 1003 refinance sample, Section 4. AcroForm values are rendered into the page; borrower name sits in the footer.",
+      "schema": {
+        "type": "object",
+        "required": [
+          "borrower_name",
+          "loan_amount",
+          "property_value"
+        ],
+        "properties": {
+          "borrower_name": {
+            "type": "string"
+          },
+          "loan_amount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "property_value": {
+            "type": "number",
+            "minimum": 0
+          },
+          "property_address": {
+            "type": "string"
+          }
+        }
+      },
+      "expected": {
+        "borrower_name": "SUE V. SUMMER",
+        "loan_amount": 120000,
+        "property_value": 180000,
+        "property_address": "8 RIDER WAY"
+      }
+    },
+    {
+      "id": "16-grant-deed",
+      "file": "16-grant-deed.png",
+      "class": "title_deed",
+      "split": "heldout",
+      "note": "Filled California grant deed: grantor/grantee names sit inside the conveying sentence, with APN and the street address below the legal description.",
+      "schema": {
+        "type": "object",
+        "required": [
+          "grantor",
+          "grantee",
+          "apn"
+        ],
+        "properties": {
+          "grantor": {
+            "type": "string"
+          },
+          "grantee": {
+            "type": "string"
+          },
+          "apn": {
+            "type": "string"
+          },
+          "property_address": {
+            "type": "string"
+          }
+        }
+      },
+      "expected": {
+        "grantor": "John Doe and Jane Doe",
+        "grantee": "John Doe and Jane Doe, Co-Trustees of The Doe Family Trust",
+        "apn": "505-000-000",
+        "property_address": "1234 Main Street"
+      }
+    },
+    {
+      "id": "17-dd214-airforce",
+      "file": "17-dd214-airforce.png",
+      "class": "military_discharge",
+      "split": "heldout",
+      "note": "Example DD-214 in a VA education packet. Most personal fields are blacked out in the source; branch, specialty and character of service remain legible.",
+      "schema": {
+        "type": "object",
+        "required": [
+          "branch",
+          "character_of_service"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "character_of_service": {
+            "type": "string"
+          },
+          "primary_specialty": {
+            "type": "string"
+          }
+        }
+      },
+      "expected": {
+        "branch": "ARMY / ARNG",
+        "character_of_service": "HONORABLE",
+        "primary_specialty": "11B20 INFANTRYMAN"
+      }
+    },
+    {
+      "id": "18-paystub-gmu",
+      "file": "18-paystub-gmu.png",
+      "class": "payroll",
+      "split": "heldout",
+      "note": "One-page earnings statement with a wide header row, masked SSN and a summary bar whose gross/deduction/net figures do not reconcile — the printed values are the goldens.",
+      "schema": {
+        "type": "object",
+        "required": [
+          "employer",
+          "employee_name",
+          "ssn",
+          "pay_date",
+          "gross_pay",
+          "net_pay"
+        ],
+        "properties": {
+          "employer": {
+            "type": "string"
+          },
+          "employee_name": {
+            "type": "string"
+          },
+          "ssn": {
+            "type": "string"
+          },
+          "pay_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "gross_pay": {
+            "type": "number",
+            "minimum": 0
+          },
+          "net_pay": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "expected": {
+        "employer": "Big Data Incorporated",
+        "employee_name": "John Doe",
+        "ssn": "XXX-XX-6789",
+        "pay_date": "2020-02-26",
+        "gross_pay": 495,
+        "net_pay": 744.1
+      }
+    },
+    {
+      "id": "19-paystub-nusd",
+      "file": "19-paystub-nusd.png",
+      "class": "payroll",
+      "split": "heldout",
+      "note": "School-district payroll advice: two-column earnings/deductions layout, total earnings and net pay at the bottom of each column.",
+      "schema": {
+        "type": "object",
+        "required": [
+          "employer",
+          "employee_name",
+          "pay_date",
+          "gross_pay",
+          "net_pay"
+        ],
+        "properties": {
+          "employer": {
+            "type": "string"
+          },
+          "employee_name": {
+            "type": "string"
+          },
+          "pay_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "gross_pay": {
+            "type": "number",
+            "minimum": 0
+          },
+          "net_pay": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "expected": {
+        "employer": "Newark Unified School District",
+        "employee_name": "John Smith",
+        "pay_date": "2020-04-30",
+        "gross_pay": 4426.75,
+        "net_pay": 2740.08
+      }
+    },
+    {
+      "id": "20-w2-pitt",
+      "file": "20-w2-pitt.png",
+      "class": "tax_form",
+      "split": "heldout",
+      "note": "Sample W-2 with lettered boxes and multiple copies on one page; the employee SSN is truncated and the employer EIN is masked.",
+      "schema": {
+        "type": "object",
+        "required": [
+          "employer",
+          "employee_name",
+          "ssn",
+          "wages",
+          "federal_tax_withheld"
+        ],
+        "properties": {
+          "employer": {
+            "type": "string"
+          },
+          "employee_name": {
+            "type": "string"
+          },
+          "ssn": {
+            "type": "string"
+          },
+          "wages": {
+            "type": "number",
+            "minimum": 0
+          },
+          "federal_tax_withheld": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "expected": {
+        "employer": "UNIVERSITY OF PITTSBURGH",
+        "employee_name": "ELIZABETH A DARLING",
+        "ssn": "XXX-XX-1234",
+        "wages": 44629.35,
+        "federal_tax_withheld": 7631.62
+      }
+    },
+    {
+      "id": "21-bank-cibc",
+      "file": "21-bank-cibc.png",
+      "class": "bank_statement",
+      "split": "heldout",
+      "note": "Canadian statement with a negative opening balance and a summary block whose labels sit far from the amounts.",
+      "schema": {
+        "type": "object",
+        "required": [
+          "account_holder",
+          "account_number",
+          "statement_date",
+          "opening_balance",
+          "closing_balance"
+        ],
+        "properties": {
+          "account_holder": {
+            "type": "string"
+          },
+          "account_number": {
+            "type": "string"
+          },
+          "statement_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "pick": "period_end"
+          },
+          "opening_balance": {
+            "type": "number"
+          },
+          "closing_balance": {
+            "type": "number"
+          }
+        }
+      },
+      "expected": {
+        "account_holder": "JOHN DOE",
+        "account_number": "888888",
+        "statement_date": "2024-05-31",
+        "opening_balance": -336.85,
+        "closing_balance": 6495.66
+      }
+    },
+    {
+      "id": "22-bank-bofa-business",
+      "file": "22-bank-bofa-business.png",
+      "class": "bank_statement",
+      "split": "heldout",
+      "note": "Business checking statement page 1 with the account number redacted and a red \"Account summary\" heading.",
+      "schema": {
+        "type": "object",
+        "required": [
+          "account_holder",
+          "statement_date",
+          "opening_balance",
+          "closing_balance"
+        ],
+        "properties": {
+          "account_holder": {
+            "type": "string"
+          },
+          "statement_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "pick": "period_end"
+          },
+          "opening_balance": {
+            "type": "number"
+          },
+          "closing_balance": {
+            "type": "number"
+          }
+        }
+      },
+      "expected": {
+        "account_holder": "HOUSTON AREA SERVICE COMM OF N A",
+        "statement_date": "2025-05-31",
+        "opening_balance": 10050.06,
+        "closing_balance": 10396.19
+      }
+    },
+    {
+      "id": "23-judgment-federal",
+      "file": "23-judgment-federal.png",
+      "class": "court_judgment",
+      "split": "heldout",
+      "note": "One-page federal default judgment in black text: court caption on two lines, case number, plaintiff/defendant labels and the dollar amount in the ordering paragraph.",
+      "schema": {
+        "type": "object",
+        "required": [
+          "court",
+          "case_number",
+          "creditor_name",
+          "debtor_name",
+          "judgment_amount"
+        ],
+        "properties": {
+          "court": {
+            "type": "string"
+          },
+          "case_number": {
+            "type": "string"
+          },
+          "creditor_name": {
+            "type": "string"
+          },
+          "debtor_name": {
+            "type": "string"
+          },
+          "judgment_amount": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "expected": {
+        "court": "UNITED STATES DISTRICT COURT NORTHERN DISTRICT OF NEW YORK",
+        "case_number": "5:23-cv-1219",
+        "creditor_name": "CCQ, LLC",
+        "debtor_name": "Salt City Construction Management, LLC",
+        "judgment_amount": 382251.84
       }
     }
   ]
