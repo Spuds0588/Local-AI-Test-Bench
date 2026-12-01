@@ -8,9 +8,13 @@
     "check": "node tools/check-static.mjs",
     "test": "node tools/test-scoring.mjs && node tools/test-extraction.mjs",
     "test:vision": "node tools/test-vision.mjs",
+    "corpus:capture": "node tools/extraction-replay.mjs --refresh",
+    "corpus:replay": "node tools/extraction-replay.mjs",
+    "corpus:baseline": "node tools/extraction-replay.mjs --baseline",
     "test:all": "npm run check && npm test && npm run test:vision"
   },
   "devDependencies": {
-    "@huggingface/transformers": "4.2.0"
+    "@huggingface/transformers": "4.2.0",
+    "tesseract.js": "5.1.1"
   }
 }

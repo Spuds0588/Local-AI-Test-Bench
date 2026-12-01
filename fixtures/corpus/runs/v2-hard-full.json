@@ -1,0 +1,631 @@
+{
+  "model": "vl-smolvlm-500m",
+  "label": "SmolVLM-500M-Instruct",
+  "at": "2026-12-01T15:25:54.140Z",
+  "overall": 0.9857142857142858,
+  "ocrOnlyOverall": 0.9857142857142858,
+  "config": {
+    "ids": [
+      "11-label-above",
+      "12-decoy-totals",
+      "13-swiss-separators",
+      "14-trailing-minus",
+      "15-ambiguous-date",
+      "16-hard-degraded",
+      "17-bare-four",
+      "18-table-wrapped",
+      "19-no-currency",
+      "20-french-labels"
+    ],
+    "maxTokens": 200,
+    "maxPasses": 1,
+    "captureOcr": true,
+    "modelId": "vl-smolvlm-500m"
+  },
+  "rows": [
+    {
+      "id": "11-label-above",
+      "note": "label-above-value layout: the value is on the line after its label",
+      "class": "layout",
+      "split": "dev",
+      "ocrConfidence": 94,
+      "ocrOnly": 1,
+      "modelDraft": 0,
+      "final": 1,
+      "lineItems": null,
+      "anchored": 7,
+      "outcome": "approved",
+      "verdict": "deterministic",
+      "truncated": false,
+      "reason": "verified — 6/6 required fields anchored to OCR evidence, checks pass, OCR 94%",
+      "fields": [
+        {
+          "path": "currency",
+          "expected": "USD",
+          "actual": "USD",
+          "ok": true
+        },
+        {
+          "path": "invoice_date",
+          "expected": "2026-04-02",
+          "actual": "2026-04-02",
+          "ok": true
+        },
+        {
+          "path": "invoice_number",
+          "expected": "INV-3310",
+          "actual": "INV-3310",
+          "ok": true
+        },
+        {
+          "path": "subtotal",
+          "expected": 1050,
+          "actual": 1050,
+          "ok": true
+        },
+        {
+          "path": "tax",
+          "expected": 84,
+          "actual": 84,
+          "ok": true
+        },
+        {
+          "path": "total",
+          "expected": 1134,
+          "actual": 1134,
+          "ok": true
+        },
+        {
+          "path": "vendor",
+          "expected": "Harborline Freight",
+          "actual": "HARBORLINE FREIGHT",
+          "ok": true
+        }
+      ],
+      "ocrText": "HARBORLINE FREIGHT\n220 Pier Avenue, Tacoma WA 98402\nINVOICE\n\nInvoice No.\n\nINV-3310\n\nInvoice Date\n\n2026-04-02\n\nSubtotal\n\n1,050.00\n\nSales Tax\n\n84.00\n\nTOTAL\n\n$1,134.00"
+    },
+    {
+      "id": "12-decoy-totals",
+      "note": "ADVERSARIAL: previous balance and amount paid before the real totals",
+      "class": "adversarial",
+      "split": "dev",
+      "ocrConfidence": 94,
+      "ocrOnly": 1,
+      "modelDraft": 0.42857142857142855,
+      "final": 1,
+      "lineItems": null,
+      "anchored": 4,
+      "outcome": "approved",
+      "verdict": "deterministic",
+      "truncated": false,
+      "reason": "verified — 6/6 required fields anchored to OCR evidence, checks pass, OCR 94%",
+      "fields": [
+        {
+          "path": "currency",
+          "expected": "USD",
+          "actual": "USD",
+          "ok": true
+        },
+        {
+          "path": "invoice_date",
+          "expected": "2026-04-11",
+          "actual": "2026-04-11",
+          "ok": true
+        },
+        {
+          "path": "invoice_number",
+          "expected": "WS-5521",
+          "actual": "WS-5521",
+          "ok": true
+        },
+        {
+          "path": "subtotal",
+          "expected": 1248,
+          "actual": 1248,
+          "ok": true
+        },
+        {
+          "path": "tax",
+          "expected": 99.84,
+          "actual": 99.84,
+          "ok": true
+        },
+        {
+          "path": "total",
+          "expected": 1347.84,
+          "actual": 1347.84,
+          "ok": true
+        },
+        {
+          "path": "vendor",
+          "expected": "Westgate Office Supply",
+          "actual": "WESTGATE OFFICE SUPPLY",
+          "ok": true
+        }
+      ],
+      "ocrText": "WESTGATE OFFICE SUPPLY\n\n19 Commerce Drive, Reno NV 89502\n\nINVOICE\n\nInvoice No. WS-5521\n\nInvoice Date 2026-04-11\n\nPrevious balance 2,400.00\nAmount paid 1,000.00\nSubtotal 1,248.00\nSales Tax 99.84\nTOTAL $1,347.84"
+    },
+    {
+      "id": "13-swiss-separators",
+      "note": "Swiss thousands apostrophes and CHF, German labels",
+      "class": "separators",
+      "split": "dev",
+      "ocrConfidence": 88,
+      "ocrOnly": 1,
+      "modelDraft": null,
+      "final": 1,
+      "lineItems": null,
+      "anchored": 7,
+      "outcome": "approved",
+      "verdict": "deterministic",
+      "truncated": false,
+      "reason": "verified — 6/6 required fields anchored to OCR evidence, checks pass, OCR 88%",
+      "fields": [
+        {
+          "path": "currency",
+          "expected": "CHF",
+          "actual": "CHF",
+          "ok": true
+        },
+        {
+          "path": "invoice_date",
+          "expected": "2026-04-02",
+          "actual": "2026-04-02",
+          "ok": true
+        },
+        {
+          "path": "invoice_number",
+          "expected": "AW-2026-77",
+          "actual": "AW-2026-77",
+          "ok": true
+        },
+        {
+          "path": "subtotal",
+          "expected": 1234.56,
+          "actual": 1234.56,
+          "ok": true
+        },
+        {
+          "path": "tax",
+          "expected": 100,
+          "actual": 100,
+          "ok": true
+        },
+        {
+          "path": "total",
+          "expected": 1334.56,
+          "actual": 1334.56,
+          "ok": true
+        },
+        {
+          "path": "vendor",
+          "expected": "Alpine Werkstatt AG",
+          "actual": "ALPINE WERKSTATT AG",
+          "ok": true
+        }
+      ],
+      "ocrText": "ALPINE WERKSTATT AG\n\nBahnhofstrasse 8, 8001 Zuerich\n\nRECHNUNG\n\nRechnungs-Nr. AW-2026-77\n\nRechnungsdatum 02.04.2026\n\nZwischensumme CHF 1'234.56\nMwSt 8.1% CHF 100.00\nGesamtbetrag CHF 1'334.56"
+    },
+    {
+      "id": "14-trailing-minus",
+      "note": "credit note with trailing-minus negatives",
+      "class": "credit",
+      "split": "heldout",
+      "ocrConfidence": 93,
+      "ocrOnly": 1,
+      "modelDraft": 0,
+      "final": 1,
+      "lineItems": null,
+      "anchored": 7,
+      "outcome": "approved",
+      "verdict": "deterministic",
+      "truncated": false,
+      "reason": "verified — 6/6 required fields anchored to OCR evidence, checks pass, OCR 93%",
+      "fields": [
+        {
+          "path": "currency",
+          "expected": "USD",
+          "actual": "USD",
+          "ok": true
+        },
+        {
+          "path": "invoice_date",
+          "expected": "2026-04-15",
+          "actual": "2026-04-15",
+          "ok": true
+        },
+        {
+          "path": "invoice_number",
+          "expected": "CN-3100",
+          "actual": "CN-3100",
+          "ok": true
+        },
+        {
+          "path": "subtotal",
+          "expected": -120,
+          "actual": -120,
+          "ok": true
+        },
+        {
+          "path": "tax",
+          "expected": -9.6,
+          "actual": -9.6,
+          "ok": true
+        },
+        {
+          "path": "total",
+          "expected": -129.6,
+          "actual": -129.6,
+          "ok": true
+        },
+        {
+          "path": "vendor",
+          "expected": "Riverbend Books",
+          "actual": "RIVERBEND BOOKS",
+          "ok": true
+        }
+      ],
+      "ocrText": "RIVERBEND BOOKS\n\n41 Willow Street, Missoula MT 59802\n\nCREDIT NOTE\n\nCredit Note No. CN-3100\n\nDate 2026-04-15\n\nSubtotal USD 120.00-\nSales Tax USD 9.60-\nTOTAL USD 129.60-"
+    },
+    {
+      "id": "15-ambiguous-date",
+      "note": "US slash date 03/04/2026; the USD marker resolves it as month-first",
+      "class": "date",
+      "split": "dev",
+      "ocrConfidence": 95,
+      "ocrOnly": 1,
+      "modelDraft": 0,
+      "final": 1,
+      "lineItems": null,
+      "anchored": 7,
+      "outcome": "approved",
+      "verdict": "deterministic",
+      "truncated": false,
+      "reason": "verified — 6/6 required fields anchored to OCR evidence, checks pass, OCR 95%",
+      "fields": [
+        {
+          "path": "currency",
+          "expected": "USD",
+          "actual": "USD",
+          "ok": true
+        },
+        {
+          "path": "invoice_date",
+          "expected": "2026-03-04",
+          "actual": "2026-03-04",
+          "ok": true
+        },
+        {
+          "path": "invoice_number",
+          "expected": "SH-8821",
+          "actual": "SH-8821",
+          "ok": true
+        },
+        {
+          "path": "subtotal",
+          "expected": 500,
+          "actual": 500,
+          "ok": true
+        },
+        {
+          "path": "tax",
+          "expected": 40,
+          "actual": 40,
+          "ok": true
+        },
+        {
+          "path": "total",
+          "expected": 540,
+          "actual": 540,
+          "ok": true
+        },
+        {
+          "path": "vendor",
+          "expected": "Summit Hardware",
+          "actual": "SUMMIT HARDWARE",
+          "ok": true
+        }
+      ],
+      "ocrText": "SUMMIT HARDWARE\n\n8 Ridge Road, Flagstaff AZ 86001\n\nINVOICE\n\nInvoice No. SH-8821\n\nInvoice Date 03/04/2026\n\nSubtotal 500.00\nTax 8% 40.00\nTOTAL $540.00"
+    },
+    {
+      "id": "16-hard-degraded",
+      "note": "DEGRADED: 1.8 deg skew, 0.60 contrast, blur and speckle",
+      "class": "degraded",
+      "split": "dev",
+      "ocrConfidence": 65,
+      "ocrOnly": 0.8571428571428571,
+      "modelDraft": 0,
+      "final": 0.8571428571428571,
+      "lineItems": null,
+      "anchored": 7,
+      "outcome": "approved",
+      "verdict": "deterministic",
+      "truncated": false,
+      "reason": "verified — 6/6 required fields anchored to OCR evidence, checks pass, OCR 65%",
+      "fields": [
+        {
+          "path": "currency",
+          "expected": "USD",
+          "actual": "USD",
+          "ok": true
+        },
+        {
+          "path": "invoice_date",
+          "expected": "2026-05-09",
+          "actual": "2026-05-09",
+          "ok": true
+        },
+        {
+          "path": "invoice_number",
+          "expected": "IE-4410",
+          "actual": "IE-4410",
+          "ok": true
+        },
+        {
+          "path": "subtotal",
+          "expected": 860,
+          "actual": 860,
+          "ok": true
+        },
+        {
+          "path": "tax",
+          "expected": 68.8,
+          "actual": 68.8,
+          "ok": true
+        },
+        {
+          "path": "total",
+          "expected": 928.8,
+          "actual": 928.8,
+          "ok": true
+        },
+        {
+          "path": "vendor",
+          "expected": "Ironwood Electric",
+          "actual": "| IRONWOOD ELECTRIC oo |",
+          "ok": false
+        }
+      ],
+      "ocrText": "| IRONWOOD ELECTRIC oo | | |\n\n52 Forge Lane, Bend OR 97701 .\n\nINVOICE a :\n\nInvoice No. IE-4410° EA | 5 |\nInvoice Date 2026-05-09 | | | |\n\nSubtotal 860.00 SE\n\n| Tax 8% | | a 68.80\n~ TOTAL oo | | $928.80 |"
+    },
+    {
+      "id": "17-bare-four",
+      "note": "LABEL-FREE: a line item, subtotal, tax and total with no words around them",
+      "class": "label-free",
+      "split": "heldout",
+      "ocrConfidence": 94,
+      "ocrOnly": 1,
+      "modelDraft": 0.14285714285714285,
+      "final": 1,
+      "lineItems": null,
+      "anchored": 6,
+      "outcome": "approved",
+      "verdict": "deterministic",
+      "truncated": false,
+      "reason": "verified — 6/6 required fields anchored to OCR evidence, checks pass, OCR 94%",
+      "fields": [
+        {
+          "path": "currency",
+          "expected": "USD",
+          "actual": "USD",
+          "ok": true
+        },
+        {
+          "path": "invoice_date",
+          "expected": "2026-04-02",
+          "actual": "2026-04-02",
+          "ok": true
+        },
+        {
+          "path": "invoice_number",
+          "expected": "#5520",
+          "actual": "#5520",
+          "ok": true
+        },
+        {
+          "path": "subtotal",
+          "expected": 24,
+          "actual": 24,
+          "ok": true
+        },
+        {
+          "path": "tax",
+          "expected": 1.92,
+          "actual": 1.92,
+          "ok": true
+        },
+        {
+          "path": "total",
+          "expected": 25.92,
+          "actual": 25.92,
+          "ok": true
+        },
+        {
+          "path": "vendor",
+          "expected": "Cedar & Salt",
+          "actual": "CEDAR & SALT",
+          "ok": true
+        }
+      ],
+      "ocrText": "CEDAR & SALT\n\n6 Harbor Walk, Portland ME 04101\n\n#5520\n\nApr 2, 2026\n\nTable rental $24.00\n$24.00\n\n$1.92\n\n$25.92"
+    },
+    {
+      "id": "18-table-wrapped",
+      "note": "line-item table with a wrapped description; line items are reported separately",
+      "class": "table",
+      "split": "heldout",
+      "ocrConfidence": 92,
+      "ocrOnly": 1,
+      "modelDraft": 0,
+      "final": 1,
+      "lineItems": 0,
+      "anchored": 7,
+      "outcome": "approved",
+      "verdict": "deterministic",
+      "truncated": false,
+      "reason": "verified — 6/6 required fields anchored to OCR evidence, checks pass, OCR 92%",
+      "fields": [
+        {
+          "path": "currency",
+          "expected": "USD",
+          "actual": "USD",
+          "ok": true
+        },
+        {
+          "path": "invoice_date",
+          "expected": "2026-05-12",
+          "actual": "2026-05-12",
+          "ok": true
+        },
+        {
+          "path": "invoice_number",
+          "expected": "NP-9002",
+          "actual": "NP-9002",
+          "ok": true
+        },
+        {
+          "path": "subtotal",
+          "expected": 186,
+          "actual": 186,
+          "ok": true
+        },
+        {
+          "path": "tax",
+          "expected": 14.88,
+          "actual": 14.88,
+          "ok": true
+        },
+        {
+          "path": "total",
+          "expected": 200.88,
+          "actual": 200.88,
+          "ok": true
+        },
+        {
+          "path": "vendor",
+          "expected": "Northstar Printworks",
+          "actual": "NORTHSTAR PRINTWORKS",
+          "ok": true
+        }
+      ],
+      "ocrText": "NORTHSTAR PRINTWORKS\n\n300 Foundry Street, Providence RI 02903\n\nINVOICE\n\nInvoice No. NP-9002\n\nInvoice Date 2026-05-12\n\nDESCRIPTION Qty RATE AMOUNT\nBusiness cards, 500 2 45.00 90.00\ndouble-sided\n\nLetterhead, 250 sheets 1 60.00 60.00\nEnvelopes, box of 50 3 12.00 36.00\nSubtotal 186.00\nTax 8% 14.88\nTOTAL $200.88"
+    },
+    {
+      "id": "19-no-currency",
+      "note": "no currency marker anywhere; currency must be absent, not guessed",
+      "class": "no-currency",
+      "split": "heldout",
+      "ocrConfidence": 94,
+      "ocrOnly": 1,
+      "modelDraft": null,
+      "final": 1,
+      "lineItems": null,
+      "anchored": 6,
+      "outcome": "approved",
+      "verdict": "deterministic",
+      "truncated": false,
+      "reason": "verified — 6/6 required fields anchored to OCR evidence, checks pass, OCR 94%",
+      "fields": [
+        {
+          "path": "invoice_date",
+          "expected": "2026-05-18",
+          "actual": "2026-05-18",
+          "ok": true
+        },
+        {
+          "path": "invoice_number",
+          "expected": "GN-2201",
+          "actual": "GN-2201",
+          "ok": true
+        },
+        {
+          "path": "subtotal",
+          "expected": 480,
+          "actual": 480,
+          "ok": true
+        },
+        {
+          "path": "tax",
+          "expected": 38.4,
+          "actual": 38.4,
+          "ok": true
+        },
+        {
+          "path": "total",
+          "expected": 518.4,
+          "actual": 518.4,
+          "ok": true
+        },
+        {
+          "path": "vendor",
+          "expected": "Greenfield Nursery",
+          "actual": "GREENFIELD NURSERY",
+          "ok": true
+        }
+      ],
+      "ocrText": "GREENFIELD NURSERY\n\n17 Meadow Lane, Madison WI 53703\n\nINVOICE\n\nInvoice No. GN-2201\n\nInvoice Date 2026-05-18\n\nSubtotal 480.00\nTax 8% 38.40\nTOTAL 518.40"
+    },
+    {
+      "id": "20-french-labels",
+      "note": "French labels and EU decimal comma",
+      "class": "localized",
+      "split": "dev",
+      "ocrConfidence": 91,
+      "ocrOnly": 1,
+      "modelDraft": 0,
+      "final": 1,
+      "lineItems": null,
+      "anchored": 7,
+      "outcome": "approved",
+      "verdict": "deterministic",
+      "truncated": false,
+      "reason": "verified — 6/6 required fields anchored to OCR evidence, checks pass, OCR 91%",
+      "fields": [
+        {
+          "path": "currency",
+          "expected": "EUR",
+          "actual": "EUR",
+          "ok": true
+        },
+        {
+          "path": "invoice_date",
+          "expected": "2026-03-14",
+          "actual": "2026-03-14",
+          "ok": true
+        },
+        {
+          "path": "invoice_number",
+          "expected": "FN-2026-031",
+          "actual": "FN-2026-031",
+          "ok": true
+        },
+        {
+          "path": "subtotal",
+          "expected": 1234.56,
+          "actual": 1234.56,
+          "ok": true
+        },
+        {
+          "path": "tax",
+          "expected": 246.91,
+          "actual": 246.91,
+          "ok": true
+        },
+        {
+          "path": "total",
+          "expected": 1481.47,
+          "actual": 1481.47,
+          "ok": true
+        },
+        {
+          "path": "vendor",
+          "expected": "Atelier du Nord",
+          "actual": "ATELIER DU NORD",
+          "ok": true
+        }
+      ],
+      "ocrText": "ATELIER DU NORD\n\n12 Rue des Fleurs, 75011 Paris\n\nFACTURE\n\nFacture No. FN-2026-031\n\nDate facture 14/03/2026\n\nSous-total 1234,56\n\nTVA 20% 246,91\n\nTotal TTC 1481,47 EUR"
+    }
+  ]
+}

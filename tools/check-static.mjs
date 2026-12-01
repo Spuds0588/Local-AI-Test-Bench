@@ -207,7 +207,7 @@ check('extraction shape is registered', 'extract' in SHAPES);
 let EX = null;
 try {
   const exSrc = html.slice(exStart + '/* EXTRACT_BLOCK_START */'.length, exEnd);
-  EX = new Function(`${exSrc}\nreturn { EXTRACT_DEFAULT_SCHEMA, EXTRACT_MIN_AUDIT, EXTRACT_MAX_PATCHES, EXTRACT_DEFAULT_MATH,\n  extractValidate, extractMathRule, extractApplyPatches, extractNextStep, extractCanonical, extractHash,\n  extractOcrCandidates, extractGroundDraft, extractEvidenceVerdict, extractOutputTemplate,\n  extractMoneyValue, extractIsoDate };`)();
+  EX = new Function(`${exSrc}\nreturn { EXTRACT_DEFAULT_SCHEMA, EXTRACT_MIN_AUDIT, EXTRACT_MAX_PATCHES, EXTRACT_DEFAULT_MATH,\n  extractValidate, extractMathRule, extractApplyPatches, extractNextStep, extractCanonical, extractHash,\n  extractOcrCandidates, extractGroundDraft, extractEvidenceVerdict, extractOutputTemplate,\n  extractMoneyValue, extractIsoDate, extractLabelValue, extractLocaleHint, extractFieldReport };`)();
   check('extraction helper block evaluates', true);
 } catch (e) { check('extraction helper block evaluates', false, e.message); }
 if (EX) {
@@ -249,9 +249,29 @@ if (EX) {
     JSON.stringify(bareCands));
   check('EU separators, signs and month names normalize',
     EX.extractMoneyValue('1.234,56 EUR') === 1234.56 &&
+    EX.extractMoneyValue("CHF 1'234.56") === 1234.56 &&
+    EX.extractMoneyValue('120.00-') === -120 &&
     EX.extractMoneyValue('($129.60)') === -129.6 &&
     EX.extractIsoDate('Mar 14, 2026') === '2026-03-14' &&
     EX.extractIsoDate('14.03.2026') === '2026-03-14', 'separators/dates');
+  const aboveText = 'HARBORLINE FREIGHT\nInvoice No.\nINV-3310\nInvoice Date\n2026-04-02\n' +
+    'Subtotal\n1,050.00\nSales Tax\n84.00\nTOTAL\n$1,134.00';
+  const aboveCands = EX.extractOcrCandidates(aboveText, schema);
+  check('label-above-value grounding is wired',
+    aboveCands.some(c => c.field === 'total' && c.value === 1134) &&
+    aboveCands.some(c => c.field === 'invoice_number' && c.value === 'INV-3310'),
+    JSON.stringify(aboveCands));
+  const decoyCands = EX.extractOcrCandidates('WESTGATE OFFICE SUPPLY\nPrevious balance 2,400.00\n' +
+    'Amount paid 1,000.00\nSubtotal 1,248.00\nSales Tax 99.84\nTOTAL $1,347.84', schema);
+  check('a decoy amount paid is never the total',
+    decoyCands.some(c => c.field === 'total' && c.value === 1347.84) &&
+    !decoyCands.some(c => c.field === 'total' && c.value === 1000), JSON.stringify(decoyCands));
+  check('an ambiguous date takes the document locale',
+    EX.extractIsoDate('03/04/2026', { locale: 'US' }) === '2026-03-04' &&
+    EX.extractIsoDate('03/04/2026', { locale: 'EU' }) === '2026-04-03' &&
+    EX.extractIsoDate('03/04/2026') === null);
+  check('the field report names every golden leaf',
+    EX.extractFieldReport({ vendor: 'ACME', total: 108 }, { vendor: 'ACME', total: 108 }).length === 2);
   const evidenceDraft = { vendor: 'ACME', invoice_number: 'INV-1', invoice_date: '2026-01-01',
     subtotal: 100, tax: 8, total: 108 };
   const evidenceCands = schema.required.map(f => ({ field: f, value: evidenceDraft[f], confidence: 'high', source: 'x' }));
@@ -265,18 +285,29 @@ if (EX) {
   check('the extraction corpus manifest is committed', fs.existsSync(manifestPath));
   if (fs.existsSync(manifestPath)) {
     const man = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    check('the corpus has at least 10 documents', man.documents.length >= 10, String(man.documents.length));
+    check('the corpus has at least 20 documents', man.documents.length >= 20, String(man.documents.length));
     check('the corpus has at least 3 label-free documents',
       man.documents.filter(d => d.label_free).length >= 3, String(man.documents.filter(d => d.label_free).length));
     check('the corpus includes a degraded scan', man.documents.some(d => d.degraded));
+    check('the corpus has dev and held-out splits',
+      man.documents.filter(d => d.split === 'dev').length >= 5 &&
+      man.documents.filter(d => d.split === 'heldout').length >= 3,
+      `${man.documents.filter(d => d.split === 'dev').length} dev / ${man.documents.filter(d => d.split === 'heldout').length} heldout`);
+    check('every corpus document declares a class',
+      man.documents.every(d => typeof d.class === 'string' && d.class));
+    check('at least one table document carries line-item goldens',
+      man.documents.some(d => d.line_items_expected && d.line_items_expected.length));
     check('every corpus image is present',
       man.documents.every(d => fs.existsSync(path.join(root, 'fixtures/corpus', d.file))));
     check('every corpus document has an expected extraction',
       man.documents.every(d => d.expected && typeof d.expected === 'object'));
   }
   check('the corpus generator is committed', fs.existsSync(path.join(root, 'tools/gen-extraction-corpus.py')));
+  check('the offline corpus replay is committed', fs.existsSync(path.join(root, 'tools/extraction-replay.mjs')));
   check('the corpus runner is wired into the bench',
-    /Run 10-document corpus/.test(html) && /window\.__lastCorpus/.test(html));
+    /Run extraction corpus/.test(html) && /window\.__lastCorpus/.test(html) &&
+    /window\.__extractionLab/.test(html) && /runCorpusOcrOnly/.test(html));
+  check('the corpus result download is wired', /corpusDownload/.test(html));
 }
 
 // ---- 5. Hub reachability -----------------------------------------------------

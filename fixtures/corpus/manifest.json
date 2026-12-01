@@ -1,6 +1,7 @@
 {
   "documents": [
     {
+      "class": "labelled",
       "degraded": false,
       "expected": {
         "currency": "USD",
@@ -14,9 +15,11 @@
       "file": "01-hardware-labeled.png",
       "id": "01-hardware-labeled",
       "label_free": false,
-      "note": "US invoice, thousands separator, line-item table, $ totals"
+      "note": "US invoice, thousands separator, line-item table, $ totals",
+      "split": "regression"
     },
     {
+      "class": "labelled",
       "degraded": false,
       "expected": {
         "currency": "USD",
@@ -30,9 +33,11 @@
       "file": "02-cafe-labeled.png",
       "id": "02-cafe-labeled",
       "label_free": false,
-      "note": "receipt, abbreviated month in the date, USD"
+      "note": "receipt, abbreviated month in the date, USD",
+      "split": "regression"
     },
     {
+      "class": "labelled",
       "degraded": false,
       "expected": {
         "currency": "USD",
@@ -46,9 +51,11 @@
       "file": "03-consulting-labeled.png",
       "id": "03-consulting-labeled",
       "label_free": false,
-      "note": "services invoice, line-item table, zero tax, USD"
+      "note": "services invoice, line-item table, zero tax, USD",
+      "split": "regression"
     },
     {
+      "class": "labelled",
       "degraded": false,
       "expected": {
         "currency": "EUR",
@@ -62,9 +69,11 @@
       "file": "04-eu-labeled.png",
       "id": "04-eu-labeled",
       "label_free": false,
-      "note": "German invoice, dotted date, EU decimal comma, EUR"
+      "note": "German invoice, dotted date, EU decimal comma, EUR",
+      "split": "regression"
     },
     {
+      "class": "labelled",
       "degraded": false,
       "expected": {
         "currency": "USD",
@@ -78,9 +87,11 @@
       "file": "05-credit-note-labeled.png",
       "id": "05-credit-note-labeled",
       "label_free": false,
-      "note": "credit note with negative amounts printed in parentheses"
+      "note": "credit note with negative amounts printed in parentheses",
+      "split": "regression"
     },
     {
+      "class": "labelled",
       "degraded": false,
       "expected": {
         "currency": "GBP",
@@ -94,9 +105,11 @@
       "file": "06-bistro-labeled.png",
       "id": "06-bistro-labeled",
       "label_free": false,
-      "note": "GBP bistro bill, dash-separated date, currency symbol"
+      "note": "GBP bistro bill, dash-separated date, currency symbol",
+      "split": "regression"
     },
     {
+      "class": "label-free",
       "degraded": false,
       "expected": {
         "currency": "USD",
@@ -110,9 +123,11 @@
       "file": "07-bare-receipt.png",
       "id": "07-bare-receipt",
       "label_free": true,
-      "note": "LABEL-FREE: header, id, abbreviated date and three bare amounts"
+      "note": "LABEL-FREE: header, id, abbreviated date and three bare amounts",
+      "split": "regression"
     },
     {
+      "class": "label-free",
       "degraded": false,
       "expected": {
         "currency": "EUR",
@@ -126,9 +141,11 @@
       "file": "08-bare-eu.png",
       "id": "08-bare-eu",
       "label_free": true,
-      "note": "LABEL-FREE EU receipt: comma decimals, EUR, id and date"
+      "note": "LABEL-FREE EU receipt: comma decimals, EUR, id and date",
+      "split": "regression"
     },
     {
+      "class": "label-free",
       "degraded": false,
       "expected": {
         "currency": "USD",
@@ -142,9 +159,11 @@
       "file": "09-bare-credit.png",
       "id": "09-bare-credit",
       "label_free": true,
-      "note": "LABEL-FREE credit: negative totals, no words around the values"
+      "note": "LABEL-FREE credit: negative totals, no words around the values",
+      "split": "regression"
     },
     {
+      "class": "degraded",
       "degraded": true,
       "expected": {
         "currency": "USD",
@@ -158,11 +177,208 @@
       "file": "10-degraded-scan.png",
       "id": "10-degraded-scan",
       "label_free": false,
-      "note": "DEGRADED: 1.2 deg skew, low contrast and speckle noise"
+      "note": "DEGRADED: 1.2 deg skew, low contrast and speckle noise",
+      "split": "regression"
+    },
+    {
+      "class": "layout",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-04-02",
+        "invoice_number": "INV-3310",
+        "subtotal": 1050.0,
+        "tax": 84.0,
+        "total": 1134.0,
+        "vendor": "Harborline Freight"
+      },
+      "file": "11-label-above.png",
+      "id": "11-label-above",
+      "label_free": false,
+      "note": "label-above-value layout: the value is on the line after its label",
+      "split": "dev"
+    },
+    {
+      "class": "adversarial",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-04-11",
+        "invoice_number": "WS-5521",
+        "subtotal": 1248.0,
+        "tax": 99.84,
+        "total": 1347.84,
+        "vendor": "Westgate Office Supply"
+      },
+      "file": "12-decoy-totals.png",
+      "id": "12-decoy-totals",
+      "label_free": false,
+      "note": "ADVERSARIAL: previous balance and amount paid before the real totals",
+      "split": "dev"
+    },
+    {
+      "class": "separators",
+      "degraded": false,
+      "expected": {
+        "currency": "CHF",
+        "invoice_date": "2026-04-02",
+        "invoice_number": "AW-2026-77",
+        "subtotal": 1234.56,
+        "tax": 100.0,
+        "total": 1334.56,
+        "vendor": "Alpine Werkstatt AG"
+      },
+      "file": "13-swiss-separators.png",
+      "id": "13-swiss-separators",
+      "label_free": false,
+      "note": "Swiss thousands apostrophes and CHF, German labels",
+      "split": "dev"
+    },
+    {
+      "class": "credit",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-04-15",
+        "invoice_number": "CN-3100",
+        "subtotal": -120.0,
+        "tax": -9.6,
+        "total": -129.6,
+        "vendor": "Riverbend Books"
+      },
+      "file": "14-trailing-minus.png",
+      "id": "14-trailing-minus",
+      "label_free": false,
+      "note": "credit note with trailing-minus negatives",
+      "split": "heldout"
+    },
+    {
+      "class": "date",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-03-04",
+        "invoice_number": "SH-8821",
+        "subtotal": 500.0,
+        "tax": 40.0,
+        "total": 540.0,
+        "vendor": "Summit Hardware"
+      },
+      "file": "15-ambiguous-date.png",
+      "id": "15-ambiguous-date",
+      "label_free": false,
+      "note": "US slash date 03/04/2026; the USD marker resolves it as month-first",
+      "split": "dev"
+    },
+    {
+      "class": "degraded",
+      "degraded": true,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-05-09",
+        "invoice_number": "IE-4410",
+        "subtotal": 860.0,
+        "tax": 68.8,
+        "total": 928.8,
+        "vendor": "Ironwood Electric"
+      },
+      "file": "16-hard-degraded.png",
+      "id": "16-hard-degraded",
+      "label_free": false,
+      "note": "DEGRADED: 1.8 deg skew, 0.60 contrast, blur and speckle",
+      "split": "dev"
+    },
+    {
+      "class": "label-free",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-04-02",
+        "invoice_number": "#5520",
+        "subtotal": 24.0,
+        "tax": 1.92,
+        "total": 25.92,
+        "vendor": "Cedar & Salt"
+      },
+      "file": "17-bare-four.png",
+      "id": "17-bare-four",
+      "label_free": true,
+      "note": "LABEL-FREE: a line item, subtotal, tax and total with no words around them",
+      "split": "heldout"
+    },
+    {
+      "class": "table",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-05-12",
+        "invoice_number": "NP-9002",
+        "subtotal": 186.0,
+        "tax": 14.88,
+        "total": 200.88,
+        "vendor": "Northstar Printworks"
+      },
+      "file": "18-table-wrapped.png",
+      "id": "18-table-wrapped",
+      "label_free": false,
+      "line_items_expected": [
+        {
+          "amount": 90.0,
+          "description": "Business cards, 500 double-sided",
+          "quantity": 2
+        },
+        {
+          "amount": 60.0,
+          "description": "Letterhead, 250 sheets",
+          "quantity": 1
+        },
+        {
+          "amount": 36.0,
+          "description": "Envelopes, box of 50",
+          "quantity": 3
+        }
+      ],
+      "note": "line-item table with a wrapped description; line items are reported separately",
+      "split": "heldout"
+    },
+    {
+      "class": "no-currency",
+      "degraded": false,
+      "expected": {
+        "invoice_date": "2026-05-18",
+        "invoice_number": "GN-2201",
+        "subtotal": 480.0,
+        "tax": 38.4,
+        "total": 518.4,
+        "vendor": "Greenfield Nursery"
+      },
+      "file": "19-no-currency.png",
+      "id": "19-no-currency",
+      "label_free": false,
+      "note": "no currency marker anywhere; currency must be absent, not guessed",
+      "split": "heldout"
+    },
+    {
+      "class": "localized",
+      "degraded": false,
+      "expected": {
+        "currency": "EUR",
+        "invoice_date": "2026-03-14",
+        "invoice_number": "FN-2026-031",
+        "subtotal": 1234.56,
+        "tax": 246.91,
+        "total": 1481.47,
+        "vendor": "Atelier du Nord"
+      },
+      "file": "20-french-labels.png",
+      "id": "20-french-labels",
+      "label_free": false,
+      "note": "French labels and EU decimal comma",
+      "split": "dev"
     }
   ],
   "generatedBy": "tools/gen-extraction-corpus.py",
-  "name": "extraction-accuracy-v1",
+  "name": "extraction-accuracy-v2",
   "schema": {
     "properties": {
       "currency": {
@@ -220,5 +436,5 @@
     ],
     "type": "object"
   },
-  "version": 1
+  "version": 2
 }

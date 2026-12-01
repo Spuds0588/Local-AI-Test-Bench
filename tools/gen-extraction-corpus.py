@@ -18,7 +18,7 @@ import json
 import os
 import random
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "fixtures", "corpus")
@@ -40,7 +40,12 @@ def draw_text(draw, x, y, text, size, bold=False):
 
 
 def render(rows, degrade=False):
-    """rows: list of (gap, [(text, x_fraction, size, bold), ...])."""
+    """rows: list of (gap, [(text, x_fraction, size, bold), ...]).
+
+    `degrade` may be True (the original mild scan) or a dict with any of
+    skew/contrast/blur/speckle/seed. Every knob is fixed, so regeneration is
+    byte-stable.
+    """
     height = 180 + sum(gap for gap, _ in rows)
     img = Image.new("RGB", (W, height), BG)
     draw = ImageDraw.Draw(img)
@@ -50,17 +55,20 @@ def render(rows, degrade=False):
             draw_text(draw, int(W * xf), y, text, size, bold)
         y += gap
     if degrade:
-        # A phone-photo style scan: slight skew, washed-out contrast and sparse
-        # speckle. Fixed seed and angle keep regeneration byte-stable.
-        img = img.rotate(1.2, resample=Image.BICUBIC, fillcolor=BG)
-        img = ImageEnhance.Contrast(img).enhance(0.72)
-        rnd = random.Random(20260314)
-        px = img.load()
-        for _ in range(int(W * height * 0.00035)):
-            x = rnd.randrange(W)
-            yy = rnd.randrange(height)
-            v = rnd.choice((40, 90, 200, 235))
-            px[x, yy] = (v, v, v)
+        opts = degrade if isinstance(degrade, dict) else {}
+        img = img.rotate(opts.get("skew", 1.2), resample=Image.BICUBIC, fillcolor=BG)
+        img = ImageEnhance.Contrast(img).enhance(opts.get("contrast", 0.72))
+        blur = opts.get("blur", 0)
+        if blur:
+            img = img.filter(ImageFilter.GaussianBlur(blur))
+        if opts.get("speckle", True):
+            rnd = random.Random(opts.get("seed", 20260314))
+            px = img.load()
+            for _ in range(int(W * height * 0.00035)):
+                x = rnd.randrange(W)
+                yy = rnd.randrange(height)
+                v = rnd.choice((40, 90, 200, 235))
+                px[x, yy] = (v, v, v)
     # Render at 1x then upscale. Tesseract is much happier with ~40px glyphs,
     # and this is what a 200–300 dpi scan of the same page looks like.
     return img.resize((img.width * 2, img.height * 2), Image.LANCZOS)
@@ -71,6 +79,11 @@ def money(amount, style="usd"):
     if style == "eu":
         s = f"{abs(amount):,.2f}"
         return s.replace(",", "\u00a0").replace(".", ",").replace("\u00a0", ".")
+    if style == "ch":
+        # Swiss thousands apostrophe: 1'234.56
+        return f"{abs(amount):,.2f}".replace(",", "'")
+    if style == "trailing":
+        return f"{abs(amount):,.2f}-" if amount < 0 else f"{amount:,.2f}"
     if style == "paren":
         return f"({abs(amount):,.2f})" if amount < 0 else f"{amount:,.2f}"
     return f"{amount:,.2f}"
@@ -321,6 +334,248 @@ DOCS = [
         ],
         "degrade": True,
     },
+    # ---- v2: harder layouts, separators and evidence traps ----------------
+    {
+        "id": "11-label-above",
+        "class": "layout",
+        "split": "dev",
+        "note": "label-above-value layout: the value is on the line after its label",
+        "expected": {
+            "vendor": "Harborline Freight", "invoice_number": "INV-3310",
+            "invoice_date": "2026-04-02", "currency": "USD",
+            "subtotal": 1050.00, "tax": 84.00, "total": 1134.00,
+        },
+        "rows": [
+            (46, [("HARBORLINE FREIGHT", 0.07, 38, True)]),
+            (28, [("220 Pier Avenue, Tacoma WA 98402", 0.07, 23, False)]),
+            (46, [("INVOICE", 0.07, 30, True)]),
+            (32, [("Invoice No.", 0.07, 26, False)]),
+            (30, [("INV-3310", 0.07, 27, False)]),
+            (32, [("Invoice Date", 0.07, 26, False)]),
+            (30, [("2026-04-02", 0.07, 27, False)]),
+            (40, [("Subtotal", 0.07, 26, False)]),
+            (30, [("1,050.00", 0.07, 27, False)]),
+            (32, [("Sales Tax", 0.07, 26, False)]),
+            (30, [("84.00", 0.07, 27, False)]),
+            (40, [("TOTAL", 0.07, 30, True)]),
+            (34, [("$1,134.00", 0.07, 32, True)]),
+        ],
+        "degrade": False,
+    },
+    {
+        "id": "12-decoy-totals",
+        "class": "adversarial",
+        "split": "dev",
+        "note": "ADVERSARIAL: previous balance and amount paid before the real totals",
+        "expected": {
+            "vendor": "Westgate Office Supply", "invoice_number": "WS-5521",
+            "invoice_date": "2026-04-11", "currency": "USD",
+            "subtotal": 1248.00, "tax": 99.84, "total": 1347.84,
+        },
+        "rows": [
+            (46, [("WESTGATE OFFICE SUPPLY", 0.07, 38, True)]),
+            (28, [("19 Commerce Drive, Reno NV 89502", 0.07, 23, False)]),
+            (46, [("INVOICE", 0.07, 30, True)]),
+            (32, [("Invoice No.  WS-5521", 0.07, 26, False)]),
+            (32, [("Invoice Date  2026-04-11", 0.07, 26, False)]),
+            (40, [("Previous balance", 0.07, 26, False), ("2,400.00", 0.80, 26, False)]),
+            (30, [("Amount paid", 0.07, 26, False), ("1,000.00", 0.80, 26, False)]),
+            (34, [("Subtotal", 0.07, 26, False), ("1,248.00", 0.80, 26, False)]),
+            (30, [("Sales Tax", 0.07, 26, False), ("99.84", 0.80, 26, False)]),
+            (40, [("TOTAL", 0.07, 30, True), ("$1,347.84", 0.80, 30, True)]),
+        ],
+        "degrade": False,
+    },
+    {
+        "id": "13-swiss-separators",
+        "class": "separators",
+        "split": "dev",
+        "note": "Swiss thousands apostrophes and CHF, German labels",
+        "expected": {
+            "vendor": "Alpine Werkstatt AG", "invoice_number": "AW-2026-77",
+            "invoice_date": "2026-04-02", "currency": "CHF",
+            "subtotal": 1234.56, "tax": 100.00, "total": 1334.56,
+        },
+        "rows": [
+            (46, [("ALPINE WERKSTATT AG", 0.07, 38, True)]),
+            (28, [("Bahnhofstrasse 8, 8001 Zuerich", 0.07, 23, False)]),
+            (46, [("RECHNUNG", 0.07, 30, True)]),
+            (32, [("Rechnungs-Nr.  AW-2026-77", 0.07, 26, False)]),
+            (32, [("Rechnungsdatum  02.04.2026", 0.07, 26, False)]),
+            (40, [("Zwischensumme", 0.07, 26, False), ("CHF 1'234.56", 0.78, 26, False)]),
+            (30, [("MwSt 8.1%", 0.07, 26, False), ("CHF 100.00", 0.78, 26, False)]),
+            (40, [("Gesamtbetrag", 0.07, 30, True), ("CHF 1'334.56", 0.78, 30, True)]),
+        ],
+        "degrade": False,
+    },
+    {
+        "id": "14-trailing-minus",
+        "class": "credit",
+        "split": "heldout",
+        "note": "credit note with trailing-minus negatives",
+        "expected": {
+            "vendor": "Riverbend Books", "invoice_number": "CN-3100",
+            "invoice_date": "2026-04-15", "currency": "USD",
+            "subtotal": -120.00, "tax": -9.60, "total": -129.60,
+        },
+        "rows": [
+            (46, [("RIVERBEND BOOKS", 0.07, 38, True)]),
+            (28, [("41 Willow Street, Missoula MT 59802", 0.07, 23, False)]),
+            (46, [("CREDIT NOTE", 0.07, 30, True)]),
+            (32, [("Credit Note No.  CN-3100", 0.07, 26, False)]),
+            (32, [("Date  2026-04-15", 0.07, 26, False)]),
+            (40, [("Subtotal", 0.07, 26, False), ("USD 120.00-", 0.80, 26, False)]),
+            (30, [("Sales Tax", 0.07, 26, False), ("USD 9.60-", 0.80, 26, False)]),
+            (40, [("TOTAL", 0.07, 30, True), ("USD 129.60-", 0.80, 30, True)]),
+        ],
+        "degrade": False,
+    },
+    {
+        "id": "15-ambiguous-date",
+        "class": "date",
+        "split": "dev",
+        "note": "US slash date 03/04/2026; the USD marker resolves it as month-first",
+        "expected": {
+            "vendor": "Summit Hardware", "invoice_number": "SH-8821",
+            "invoice_date": "2026-03-04", "currency": "USD",
+            "subtotal": 500.00, "tax": 40.00, "total": 540.00,
+        },
+        "rows": [
+            (46, [("SUMMIT HARDWARE", 0.07, 38, True)]),
+            (28, [("8 Ridge Road, Flagstaff AZ 86001", 0.07, 23, False)]),
+            (46, [("INVOICE", 0.07, 30, True)]),
+            (32, [("Invoice No.  SH-8821", 0.07, 26, False)]),
+            (32, [("Invoice Date  03/04/2026", 0.07, 26, False)]),
+            (40, [("Subtotal", 0.07, 26, False), ("500.00", 0.80, 26, False)]),
+            (30, [("Tax 8%", 0.07, 26, False), ("40.00", 0.80, 26, False)]),
+            (40, [("TOTAL", 0.07, 30, True), ("$540.00", 0.80, 30, True)]),
+        ],
+        "degrade": False,
+    },
+    {
+        "id": "16-hard-degraded",
+        "class": "degraded",
+        "split": "dev",
+        "note": "DEGRADED: 1.8 deg skew, 0.60 contrast, blur and speckle",
+        "expected": {
+            "vendor": "Ironwood Electric", "invoice_number": "IE-4410",
+            "invoice_date": "2026-05-09", "currency": "USD",
+            "subtotal": 860.00, "tax": 68.80, "total": 928.80,
+        },
+        "rows": [
+            (46, [("IRONWOOD ELECTRIC", 0.07, 44, True)]),
+            (28, [("52 Forge Lane, Bend OR 97701", 0.07, 23, False)]),
+            (46, [("INVOICE", 0.07, 30, True)]),
+            (32, [("Invoice No.  IE-4410", 0.07, 26, False)]),
+            (32, [("Invoice Date  2026-05-09", 0.07, 26, False)]),
+            (40, [("Subtotal", 0.07, 26, False), ("860.00", 0.80, 26, False)]),
+            (30, [("Tax 8%", 0.07, 26, False), ("68.80", 0.80, 26, False)]),
+            (40, [("TOTAL", 0.07, 30, True), ("$928.80", 0.80, 30, True)]),
+        ],
+        "degrade": {"skew": 1.5, "contrast": 0.60, "blur": 0.3, "speckle": True, "seed": 20260402},
+    },
+    {
+        "id": "17-bare-four",
+        "class": "label-free",
+        "split": "heldout",
+        "note": "LABEL-FREE: a line item, subtotal, tax and total with no words around them",
+        "expected": {
+            "vendor": "Cedar & Salt", "invoice_number": "#5520",
+            "invoice_date": "2026-04-02", "currency": "USD",
+            "subtotal": 24.00, "tax": 1.92, "total": 25.92,
+        },
+        "rows": [
+            (46, [("CEDAR & SALT", 0.09, 36, True)]),
+            (28, [("6 Harbor Walk, Portland ME 04101", 0.09, 23, False)]),
+            (44, [("#5520", 0.09, 27, False)]),
+            (32, [("Apr 2, 2026", 0.09, 27, False)]),
+            (46, [("Table rental", 0.09, 25, False), ("$24.00", 0.78, 25, False)]),
+            (40, [("$24.00", 0.09, 27, False)]),
+            (30, [("$1.92", 0.09, 27, False)]),
+            (40, [("$25.92", 0.09, 31, True)]),
+        ],
+        "degrade": False,
+    },
+    {
+        "id": "18-table-wrapped",
+        "class": "table",
+        "split": "heldout",
+        "note": "line-item table with a wrapped description; line items are reported separately",
+        "expected": {
+            "vendor": "Northstar Printworks", "invoice_number": "NP-9002",
+            "invoice_date": "2026-05-12", "currency": "USD",
+            "subtotal": 186.00, "tax": 14.88, "total": 200.88,
+        },
+        "line_items_expected": [
+            {"description": "Business cards, 500 double-sided", "quantity": 2, "amount": 90.00},
+            {"description": "Letterhead, 250 sheets", "quantity": 1, "amount": 60.00},
+            {"description": "Envelopes, box of 50", "quantity": 3, "amount": 36.00},
+        ],
+        "rows": [
+            (46, [("NORTHSTAR PRINTWORKS", 0.07, 38, True)]),
+            (28, [("300 Foundry Street, Providence RI 02903", 0.07, 23, False)]),
+            (46, [("INVOICE", 0.07, 30, True)]),
+            (32, [("Invoice No.  NP-9002", 0.07, 26, False)]),
+            (32, [("Invoice Date  2026-05-12", 0.07, 26, False)]),
+            (34, [("DESCRIPTION", 0.07, 22, True), ("QTY", 0.55, 22, True),
+                  ("RATE", 0.65, 22, True), ("AMOUNT", 0.80, 22, True)]),
+            (30, [("Business cards, 500", 0.07, 22, False), ("2", 0.55, 22, False),
+                  ("45.00", 0.65, 22, False), ("90.00", 0.80, 22, False)]),
+            (28, [("double-sided", 0.07, 22, False)]),
+            (30, [("Letterhead, 250 sheets", 0.07, 22, False), ("1", 0.55, 22, False),
+                  ("60.00", 0.65, 22, False), ("60.00", 0.80, 22, False)]),
+            (30, [("Envelopes, box of 50", 0.07, 22, False), ("3", 0.55, 22, False),
+                  ("12.00", 0.65, 22, False), ("36.00", 0.80, 22, False)]),
+            (38, [("Subtotal", 0.07, 26, False), ("186.00", 0.80, 26, False)]),
+            (30, [("Tax 8%", 0.07, 26, False), ("14.88", 0.80, 26, False)]),
+            (40, [("TOTAL", 0.07, 30, True), ("$200.88", 0.80, 30, True)]),
+        ],
+        "degrade": False,
+    },
+    {
+        "id": "19-no-currency",
+        "class": "no-currency",
+        "split": "heldout",
+        "note": "no currency marker anywhere; currency must be absent, not guessed",
+        "expected": {
+            "vendor": "Greenfield Nursery", "invoice_number": "GN-2201",
+            "invoice_date": "2026-05-18",
+            "subtotal": 480.00, "tax": 38.40, "total": 518.40,
+        },
+        "rows": [
+            (46, [("GREENFIELD NURSERY", 0.07, 38, True)]),
+            (28, [("17 Meadow Lane, Madison WI 53703", 0.07, 23, False)]),
+            (46, [("INVOICE", 0.07, 30, True)]),
+            (32, [("Invoice No.  GN-2201", 0.07, 26, False)]),
+            (32, [("Invoice Date  2026-05-18", 0.07, 26, False)]),
+            (40, [("Subtotal", 0.07, 26, False), ("480.00", 0.80, 26, False)]),
+            (30, [("Tax 8%", 0.07, 26, False), ("38.40", 0.80, 26, False)]),
+            (40, [("TOTAL", 0.07, 30, True), ("518.40", 0.80, 30, True)]),
+        ],
+        "degrade": False,
+    },
+    {
+        "id": "20-french-labels",
+        "class": "localized",
+        "split": "dev",
+        "note": "French labels and EU decimal comma",
+        "expected": {
+            "vendor": "Atelier du Nord", "invoice_number": "FN-2026-031",
+            "invoice_date": "2026-03-14", "currency": "EUR",
+            "subtotal": 1234.56, "tax": 246.91, "total": 1481.47,
+        },
+        "rows": [
+            (46, [("ATELIER DU NORD", 0.07, 38, True)]),
+            (28, [("12 Rue des Fleurs, 75011 Paris", 0.07, 23, False)]),
+            (46, [("FACTURE", 0.07, 30, True)]),
+            (32, [("Facture No.  FN-2026-031", 0.07, 26, False)]),
+            (32, [("Date facture  14/03/2026", 0.07, 26, False)]),
+            (40, [("Sous-total", 0.07, 26, False), ("1234,56", 0.80, 26, False)]),
+            (30, [("TVA 20%", 0.07, 26, False), ("246,91", 0.80, 26, False)]),
+            (40, [("Total TTC", 0.07, 30, True), ("1481,47 EUR", 0.80, 30, True)]),
+        ],
+        "degrade": False,
+    },
 ]
 
 SCHEMA = {
@@ -357,18 +612,23 @@ def main():
         img = render(doc["rows"], degrade=doc["degrade"])
         path = os.path.join(OUT, doc["id"] + ".png")
         img.save(path, optimize=True)
-        documents.append({
+        entry = {
             "id": doc["id"],
             "file": doc["id"] + ".png",
             "note": doc["note"],
+            "class": doc.get("class", "label-free" if "bare" in doc["id"] else ("degraded" if doc["degrade"] else "labelled")),
+            "split": doc.get("split", "regression"),
             "label_free": "bare" in doc["id"],
             "degraded": bool(doc["degrade"]),
             "expected": doc["expected"],
-        })
+        }
+        if doc.get("line_items_expected"):
+            entry["line_items_expected"] = doc["line_items_expected"]
+        documents.append(entry)
         print(f"{doc['id']}: {img.width}x{img.height} -> {os.path.relpath(path, ROOT)}")
     manifest = {
-        "name": "extraction-accuracy-v1",
-        "version": 1,
+        "name": "extraction-accuracy-v2",
+        "version": 2,
         "generatedBy": "tools/gen-extraction-corpus.py",
         "schema": SCHEMA,
         "documents": documents,

@@ -1,0 +1,216 @@
+#!/usr/bin/env node
+/**
+ * Offline replay for the document-extraction grounding layer.
+ *
+ * Captures Tesseract OCR once per corpus document, then evaluates the real
+ * `EXTRACT_BLOCK` helpers from index.html against those captures. No browser,
+ * no VLM and no model download, so deterministic tuning takes seconds.
+ *
+ *   node tools/extraction-replay.mjs                 # current helpers
+ *   node tools/extraction-replay.mjs --baseline      # HEAD helpers + current
+ *   node tools/extraction-replay.mjs --refresh       # recapture OCR first
+ *   node tools/extraction-replay.mjs --split dev     # one split only
+ *   node tools/extraction-replay.mjs --out replay.json
+ *
+ * Captures live in fixtures/corpus/captures.json. They are committed so the
+ * replay is reproducible without a browser; `--refresh` regenerates them with
+ * the installed tesseract.js version.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const corpus = path.join(root, 'fixtures', 'corpus');
+const capturesPath = path.join(corpus, 'captures.json');
+const args = process.argv.slice(2);
+const has = name => args.includes(`--${name}`);
+const opt = (name, fallback = null) => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
+};
+
+const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const manifest = JSON.parse(fs.readFileSync(path.join(corpus, 'manifest.json'), 'utf8'));
+
+function blockFrom(source) {
+  const start = source.indexOf('/* EXTRACT_BLOCK_START */');
+  const end = source.indexOf('/* EXTRACT_BLOCK_END */');
+  if (start === -1 || end === -1 || end < start) throw new Error('EXTRACT_BLOCK markers not found');
+  return source.slice(start + '/* EXTRACT_BLOCK_START */'.length, end);
+}
+
+const WANTED = [
+  'EXTRACT_DEFAULT_SCHEMA', 'extractOcrCandidates', 'extractGroundDraft', 'extractCandidateText',
+  'extractEvidenceVerdict', 'extractValidate', 'extractMathRule', 'extractScore',
+  'extractFieldReport', 'extractGrounding', 'extractLocaleHint', 'extractMoneyValue',
+  'extractIsoDate', 'extractLabelValue', 'extractLabelLike', 'extractCoerce',
+];
+
+function evaluateBlock(source, label) {
+  const src = blockFrom(source);
+  const names = WANTED.filter(n => new RegExp(`(?:function|const)\\s+${n}\\b`).test(src));
+  try {
+    return new Function(`${src}\nreturn { ${names.join(', ')} };`)();
+  } catch (e) {
+    throw new Error(`${label} EXTRACT_BLOCK failed to evaluate: ${e.message}`);
+  }
+}
+
+const current = evaluateBlock(html, 'current');
+let previous = null;
+if (has('baseline')) {
+  const head = execFileSync('git', ['show', 'HEAD:index.html'], { cwd: root, encoding: 'utf8' });
+  previous = evaluateBlock(head, 'HEAD');
+}
+
+function loadCaptures() {
+  if (!fs.existsSync(capturesPath) || has('refresh')) return null;
+  try { return JSON.parse(fs.readFileSync(capturesPath, 'utf8')); } catch (e) { return null; }
+}
+
+async function capture() {
+  const { createWorker } = await import('tesseract.js');
+  // Keep the language download out of the repository; only captures.json is
+  // committed. tesseract.js otherwise writes eng.traineddata into the cwd.
+  const worker = await createWorker('eng', 1, {
+    cachePath: path.join(os.tmpdir(), 'extraction-replay-tess'),
+  });
+  const documents = {};
+  try {
+    for (const doc of manifest.documents) {
+      const { data } = await worker.recognize(path.join(corpus, doc.file));
+      documents[doc.id] = {
+        text: String(data.text || '').trim(),
+        confidence: typeof data.confidence === 'number' ? data.confidence : null,
+        words: String(data.text || '').trim().split(/\s+/).filter(Boolean).length,
+      };
+      process.stderr.write(`  captured ${doc.id} · ${documents[doc.id].confidence?.toFixed(0) ?? '—'}%\n`);
+    }
+  } finally {
+    await worker.terminate();
+  }
+  const payload = {
+    engine: 'tesseract.js@5.1.1', capturedAt: new Date().toISOString(),
+    documents,
+  };
+  fs.writeFileSync(capturesPath, JSON.stringify(payload, null, 2) + '\n');
+  return payload;
+}
+
+function evaluate(X, doc, capture) {
+  const text = capture.text || '';
+  const candidates = X.extractOcrCandidates(text, manifest.schema);
+  const seeded = X.extractGroundDraft({}, candidates, manifest.schema);
+  const draft = seeded.draft;
+  const checks = X.extractValidate(draft, manifest.schema, X.extractMathRule('subtotal, tax, total'));
+  const locale = X.extractLocaleHint ? X.extractLocaleHint(text) : null;
+  const grounding = X.extractGrounding
+    ? (locale ? X.extractGrounding(draft, text, manifest.schema, { locale }) : X.extractGrounding(draft, text, manifest.schema))
+    : [];
+  const evidence = X.extractEvidenceVerdict({
+    draft, schema: manifest.schema, checks, candidates, grounding,
+    ocrConfidence: capture.confidence,
+  });
+  const score = X.extractScore(draft, doc.expected);
+  const fields = X.extractFieldReport
+    ? X.extractFieldReport(draft, doc.expected)
+    : (score ? score.detail : []);
+  return {
+    id: doc.id,
+    split: doc.split || 'regression',
+    class: doc.class || 'labelled',
+    ocrConfidence: capture.confidence,
+    candidates: candidates.length,
+    anchored: seeded.applied.length,
+    score: score ? score.score : null,
+    tier: score ? score.tier : null,
+    verdict: evidence.ok ? 'verified' : 'review',
+    reason: evidence.reason,
+    missing: Array.isArray(fields) ? fields.filter(f => !f.ok).map(f => f.path) : [],
+    draft,
+    fields,
+    candidatesList: candidates,
+  };
+}
+
+function pct(v) { return v == null ? '  —  ' : `${(v * 100).toFixed(1)}%`.padStart(6); }
+
+function table(rows) {
+  console.log('  #  document                    split     OCR   anchored  score   verdict   missed');
+  rows.forEach((r, i) => {
+    console.log(`  ${String(i + 1).padStart(2)}  ${r.id.padEnd(26)}  ${r.split.padEnd(8)}  ` +
+      `${r.ocrConfidence == null ? '—' : Math.round(r.ocrConfidence) + '%'}  ${String(r.anchored).padStart(8)}  ` +
+      `${pct(r.score)}  ${r.verdict.padEnd(8)}  ${r.missing.length ? r.missing.join(',') : '—'}`);
+  });
+}
+
+function summary(rows, label) {
+  const scored = rows.filter(r => r.score != null);
+  const mean = scored.length ? scored.reduce((a, r) => a + r.score, 0) / scored.length : null;
+  const pass = rows.filter(r => r.score != null && r.score >= 0.9).length;
+  const verified = rows.filter(r => r.verdict === 'verified').length;
+  const bySplit = {};
+  for (const r of rows) {
+    (bySplit[r.split] ||= []).push(r);
+  }
+  console.log(`\n${label}: ${rows.length} document(s) · mean ${mean == null ? '—' : (mean * 100).toFixed(1) + '%'} · ` +
+    `≥90% ${pass}/${scored.length} · verified ${verified}/${rows.length}`);
+  for (const [split, list] of Object.entries(bySplit)) {
+    const s = list.filter(r => r.score != null);
+    const m = s.length ? s.reduce((a, r) => a + r.score, 0) / s.length : null;
+    console.log(`  ${split.padEnd(10)} ${list.length} doc(s) · mean ${m == null ? '—' : (m * 100).toFixed(1) + '%'}`);
+  }
+  return mean;
+}
+
+let store = loadCaptures();
+if (!store) {
+  console.error('No captures found — running Tesseract once…');
+  store = await capture();
+}
+
+let docs = manifest.documents;
+const split = opt('split');
+if (split) docs = docs.filter(d => (d.split || 'regression') === split);
+const only = opt('only');
+if (only) {
+  const ids = new Set(only.split(',').map(s => s.trim()).filter(Boolean));
+  docs = docs.filter(d => ids.has(d.id));
+}
+
+const rows = docs.map(doc => evaluate(current, doc, store.documents[doc.id] || { text: '', confidence: null }));
+table(rows);
+const currentMean = summary(rows, 'current');
+
+if (previous) {
+  const oldRows = docs.map(doc => evaluate(previous, doc, store.documents[doc.id] || { text: '', confidence: null }));
+  const oldMean = summary(oldRows, 'HEAD');
+  console.log(`\ndelta: ${oldMean == null || currentMean == null ? '—' : ((currentMean - oldMean) * 100).toFixed(1)} points`);
+}
+
+if (has('json')) {
+  const out = opt('out');
+  const payload = {
+    at: new Date().toISOString(),
+    corpus: manifest.name,
+    schemaVersion: manifest.version,
+    captures: { engine: store.engine, capturedAt: store.capturedAt },
+    summary: {
+      documents: rows.length,
+      scored: rows.filter(r => r.score != null).length,
+      mean: currentMean,
+      pass90: rows.filter(r => r.score != null && r.score >= 0.9).length,
+      verified: rows.filter(r => r.verdict === 'verified').length,
+    },
+    rows,
+  };
+  if (out) {
+    fs.writeFileSync(path.resolve(root, out), JSON.stringify(payload, null, 2) + '\n');
+    console.log(`wrote ${out}`);
+  } else {
+    console.log(JSON.stringify(payload, null, 2));
+  }
+}

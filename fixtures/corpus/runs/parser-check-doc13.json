@@ -1,0 +1,126 @@
+{
+  "model": "vl-smolvlm-500m",
+  "label": "SmolVLM-500M-Instruct",
+  "at": "2026-12-01T15:31:18.036Z",
+  "overall": 1,
+  "ocrOnlyOverall": 1,
+  "config": {
+    "ids": [
+      "13-swiss-separators"
+    ],
+    "maxTokens": 200,
+    "maxPasses": 1,
+    "captureOcr": true,
+    "modelId": "vl-smolvlm-500m"
+  },
+  "rows": [
+    {
+      "id": "13-swiss-separators",
+      "note": "Swiss thousands apostrophes and CHF, German labels",
+      "class": "separators",
+      "split": "dev",
+      "ocrConfidence": 88,
+      "ocrOnly": 1,
+      "modelDraft": null,
+      "final": 1,
+      "lineItems": null,
+      "anchored": 7,
+      "outcome": "approved",
+      "verdict": "deterministic",
+      "truncated": false,
+      "reason": "verified — 6/6 required fields anchored to OCR evidence, checks pass, OCR 88%",
+      "fields": [
+        {
+          "path": "currency",
+          "expected": "CHF",
+          "actual": "CHF",
+          "ok": true
+        },
+        {
+          "path": "invoice_date",
+          "expected": "2026-04-02",
+          "actual": "2026-04-02",
+          "ok": true
+        },
+        {
+          "path": "invoice_number",
+          "expected": "AW-2026-77",
+          "actual": "AW-2026-77",
+          "ok": true
+        },
+        {
+          "path": "subtotal",
+          "expected": 1234.56,
+          "actual": 1234.56,
+          "ok": true
+        },
+        {
+          "path": "tax",
+          "expected": 100,
+          "actual": 100,
+          "ok": true
+        },
+        {
+          "path": "total",
+          "expected": 1334.56,
+          "actual": 1334.56,
+          "ok": true
+        },
+        {
+          "path": "vendor",
+          "expected": "Alpine Werkstatt AG",
+          "actual": "ALPINE WERKSTATT AG",
+          "ok": true
+        }
+      ],
+      "modelDraftRaw": null,
+      "candidates": [
+        {
+          "field": "invoice_date",
+          "value": "2026-04-02",
+          "confidence": "high",
+          "source": "Rechnungsdatum 02.04.2026"
+        },
+        {
+          "field": "invoice_number",
+          "value": "AW-2026-77",
+          "confidence": "high",
+          "source": "Rechnungs-Nr. AW-2026-77"
+        },
+        {
+          "field": "subtotal",
+          "value": 1234.56,
+          "confidence": "high",
+          "source": "Zwischensumme CHF 1'234.56"
+        },
+        {
+          "field": "tax",
+          "value": 100,
+          "confidence": "high",
+          "source": "MwSt 8.1% CHF 100.00"
+        },
+        {
+          "field": "total",
+          "value": 1334.56,
+          "confidence": "high",
+          "source": "Gesamtbetrag CHF 1'334.56"
+        },
+        {
+          "field": "vendor",
+          "value": "ALPINE WERKSTATT AG",
+          "confidence": "high",
+          "source": "ALPINE WERKSTATT AG"
+        },
+        {
+          "field": "currency",
+          "value": "CHF",
+          "confidence": "high",
+          "source": "currency marker in the document"
+        }
+      ],
+      "trace": "── OCR BASELINE (tesseract) ───────────────\n189 chars · 22 words · 88% confidence\nALPINE WERKSTATT AG\n\nBahnhofstrasse 8, 8001 Zuerich\n\nRECHNUNG\n\nRechnungs-Nr. AW-2026-77\n\nRechnungsdatum 02.04.2026\n\nZwischensumme CHF 1'234.56\nMwSt 8.1% CHF 100.00\nGesamtbetrag CHF 1'334.56\n\n── OCR LABEL CANDIDATES ───────────────\n- invoice_date = \"2026-04-02\"   [OCR line: Rechnungsdatum 02.04.2026]\n- invoice_number = \"AW-2026-77\"   [OCR line: Rechnungs-Nr. AW-2026-77]\n- subtotal = 1234.56   [OCR line: Zwischensumme CHF 1'234.56]\n- tax = 100   [OCR line: MwSt 8.1% CHF 100.00]\n- total = 1334.56   [OCR line: Gesamtbetrag CHF 1'334.56]\n- vendor = \"ALPINE WERKSTATT AG\"   [OCR line: ALPINE WERKSTATT AG]\n- currency = \"CHF\"   [OCR line: currency marker in the document]\nOCR-only baseline (no model): 7/7 expected field(s) match\n\n── PASS 0 · INITIAL EXTRACTION ───────────────\n118 ~tok · 116.08s\n⚠ reply was not valid JSON — one repair attempt (it does not count as a verify pass)\n↳ Alpine Werkstatt AG, Bahnhofstrasse 8, 8001 Zuerich, Rechnung, Rechnungs-Nr. AW-2026-77, Rechnungsdatum 02.04.2026, Zwischenumme CHF 1'234.56, MwSt 8.1%, CHF 100.00, Gesamtbetrag CHF 1'334.56.\n⚠ no usable model draft — seeded 7 field(s) from the OCR labels\n{\n  \"invoice_date\": \"2026-04-02\",\n  \"invoice_number\": \"AW-2026-77\",\n  \"subtotal\": 1234.56,\n  \"tax\": 100,\n  \"total\": 1334.56,\n  \"vendor\": \"ALPINE WERKSTATT AG\",\n  \"currency\": \"CHF\"\n}\n\n── DETERMINISTIC VERDICT ───────────────\n- required fields: 6/6 present\n- schema and math: all deterministic checks pass\n- OCR anchoring: 6/6 required field(s) matched printed labels or value shapes\n- OCR grounding: every required value appears in the OCR text\n- OCR confidence: 88%\n✅ verified from OCR evidence — verify passes skipped\n\n── FINAL ───────────────\n✅ approved — verified — 6/6 required fields anchored to OCR evidence, checks pass, OCR 88%\npasses 0/1 · patches 0 · 0 deterministic error(s) left\n{\n  \"invoice_date\": \"2026-04-02\",\n  \"invoice_number\": \"AW-2026-77\",\n  \"subtotal\": 1234.56,\n  \"tax\": 100,\n  \"total\": 1334.56,\n  \"vendor\": \"ALPINE WERKSTATT AG\",\n  \"currency\": \"CHF\"\n}",
+      "rawReply": " Alpine Werkstatt AG, Bahnhofstrasse 8, 8001 Zuerich, Rechnung, Rechnungs-Nr. AW-2026-77, Rechnungsdatum 02.04.2026, Zwischenumme CHF 1'234.56, MwSt 8.1%, CHF 100.00, Gesamtbetrag CHF 1'334.56.",
+      "ocrText": "ALPINE WERKSTATT AG\n\nBahnhofstrasse 8, 8001 Zuerich\n\nRECHNUNG\n\nRechnungs-Nr. AW-2026-77\n\nRechnungsdatum 02.04.2026\n\nZwischensumme CHF 1'234.56\nMwSt 8.1% CHF 100.00\nGesamtbetrag CHF 1'334.56"
+    }
+  ]
+}

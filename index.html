@@ -441,8 +441,10 @@
             <label>Accuracy corpus
               <select id="corpusModel" style="min-width:220px"></select>
             </label>
-            <button type="button" id="corpusRun" class="btn-small btn-secondary">📊 Run 10-document corpus</button>
-            <span id="corpusStatus" class="hint">Every committed fixture, scored field by field. Model draft is scored before OCR anchoring.</span>
+            <button type="button" id="corpusRun" class="btn-small btn-secondary">📊 Run extraction corpus</button>
+            <button type="button" id="corpusOcrRun" class="btn-small btn-secondary">⚡ OCR-only sweep</button>
+            <button type="button" id="corpusDownload" class="btn-small btn-secondary" disabled>⬇️ Run JSON</button>
+            <span id="corpusStatus" class="hint">Every committed fixture, scored field by field. OCR-only, model draft and final are scored separately.</span>
           </div>
           <div id="corpusResults"></div>
           <p class="hint" style="margin:0;">
@@ -974,13 +976,18 @@ tide tables still matter to the handful of boats that moor at the quay.
     function extractRound(n) { return Math.round(n * 100) / 100; }
     function extractTypeName(v) { return Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v; }
 
-    /* First balanced JSON object in a reply, tolerating prose and fences. */
+    /* Balanced JSON objects in a reply, tolerating prose and fences. Tiny
+       models sometimes emit an empty or placeholder object before the real
+       extraction; taking the first one would score an otherwise correct reply
+       as zero, so the object with the most top-level keys wins. */
     function extractParseJsonObject(text) {
       if (typeof text !== 'string') return null;
       const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
       const source = fenced ? fenced[1] : text;
-      for (let start = source.indexOf('{'); start !== -1; start = source.indexOf('{', start + 1)) {
-        let depth = 0, quote = null, esc = false;
+      const found = [];
+      let start = source.indexOf('{');
+      while (start !== -1) {
+        let depth = 0, quote = null, esc = false, end = -1;
         for (let i = start; i < source.length; i++) {
           const c = source[i];
           if (quote) {
@@ -993,16 +1000,24 @@ tide tables still matter to the handful of boats that moor at the quay.
           if (c === '{') depth++;
           else if (c === '}') {
             depth--;
-            if (depth === 0) {
-              try {
-                const v = JSON.parse(source.slice(start, i + 1));
-                return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
-              } catch (e) { break; }
-            }
+            if (depth === 0) { end = i; break; }
           }
         }
+        if (end === -1) break;
+        try {
+          const v = JSON.parse(source.slice(start, end + 1));
+          // Only outermost objects are candidates; a nested patch object must
+          // not replace the verifier envelope that contains it.
+          if (v && typeof v === 'object' && !Array.isArray(v)) found.push(v);
+          start = source.indexOf('{', end + 1);
+        } catch (e) {
+          // A malformed outer object may still contain a valid inner one.
+          start = source.indexOf('{', start + 1);
+        }
       }
-      return null;
+      if (!found.length) return null;
+      found.sort((a, b) => Object.keys(b).length - Object.keys(a).length);
+      return found[0];
     }
 
     /* Tiny models can get stuck opening the same nested object over and over
@@ -1103,6 +1118,12 @@ tide tables still matter to the handful of boats that moor at the quay.
           if (coerced === undefined) delete out[k];
           else out[k] = coerced;
         });
+        // A tiny model sometimes leaves a schema fragment at the root (for
+        // example "type": ["array"]). Unknown keys are not part of the
+        // extraction and must not leak into the saved result or the score.
+        if (s.properties && !s.additionalProperties) {
+          Object.keys(out).forEach(k => { if (!(k in s.properties)) delete out[k]; });
+        }
         return out;
       }
       return value;
@@ -1182,8 +1203,9 @@ tide tables still matter to the handful of boats that moor at the quay.
     /* Advisory OCR grounding: flag leaf values that do not appear in the raw
        OCR at all (usually a hallucinated digit). Never blocks approval — OCR
        legitimately misses text — but it is shown in the trace and prompt. */
-    function extractGrounding(draft, ocrText, schema) {
+    function extractGrounding(draft, ocrText, schema, options) {
       const out = [];
+      const locale = options && options.locale;
       const ocr = String(ocrText || '').toLowerCase();
       const ocrDigits = ocr.replace(/[^0-9]/g, '');
       const ocrCompact = ocr.replace(/[^a-z0-9]/g, '');
@@ -1200,9 +1222,9 @@ tide tables still matter to the handful of boats that moor at the quay.
         } else if (typeof value === 'string') {
           // Draft dates are normalized (2026-03-14) while the page may print
           // "Mar 14, 2026"; compare parsed dates instead of characters.
-          const asDate = extractIsoDate(value);
+          const asDate = extractIsoDate(value, { locale });
           if (asDate) {
-            const found = String(ocrText || '').split(/\r?\n/).some(line => extractIsoDate(line) === asDate);
+            const found = String(ocrText || '').split(/\r?\n/).some(line => extractIsoDate(line, { locale }) === asDate);
             if (!found) out.push({ path, value });
             return;
           }
@@ -1221,22 +1243,28 @@ tide tables still matter to the handful of boats that moor at the quay.
        actually saw. Fields with no label stay the model's job, and every
        candidate keeps its OCR line as evidence. */
     const EXTRACT_FIELD_ALIASES = {
-      vendor:         ['vendor', 'seller', 'merchant', 'supplier', 'billed by', 'from', 'lieferant'],
+      vendor:         ['vendor', 'seller', 'merchant', 'supplier', 'billed by', 'from', 'lieferant',
+                       'fournisseur', 'vendeur'],
       invoice_number: ['invoice no', 'invoice number', 'invoice #', 'receipt no', 'receipt number',
                        'receipt #', 'document no', 'document number', 'reference no', 'bill no',
                        'credit note no', 'rechnungs-nr', 'rechnungsnr', 'rechnungsnummer',
-                       'invoice', 'receipt', 'bill'],
+                       'facture no', 'facture n°', 'facture n', 'n° facture',
+                       'invoice', 'receipt', 'bill', 'facture'],
       invoice_date:   ['invoice date', 'issue date', 'date of issue', 'date issued', 'receipt date',
-                       'bill date', 'rechnungsdatum', 'belegdatum', 'dated', 'date'],
+                       'bill date', 'rechnungsdatum', 'belegdatum', 'date facture', 'dated', 'date'],
       subtotal:       ['subtotal', 'sub total', 'sub-total', 'net total', 'goods total', 'net amount',
-                       'zwischensumme', 'netto'],
+                       'zwischensumme', 'netto', 'sous-total', 'sous total'],
       tax:            ['sales tax', 'tax amount', 'tax', 'vat', 'gst', 'hst', 'mwst',
-                       'mehrwertsteuer', 'ust'],
+                       'mehrwertsteuer', 'ust', 'tva'],
       total:          ['total due', 'amount due', 'balance due', 'grand total', 'invoice total',
                        'total amount', 'total credit', 'gesamtbetrag', 'gesamt', 'summe',
-                       'total', 'amount'],
-      currency:       ['currency', 'waehrung'],
+                       'total ttc', 'montant total', 'total', 'amount'],
+      currency:       ['currency', 'waehrung', 'devise'],
     };
+
+    /* Totals-adjacent lines that must never become the total: a previous
+       balance or an amount already paid is not this document's total. */
+    const EXTRACT_DECOY_LABELS = /\b(previous|prior|opening|forward|tendered|change|deposit|discount|savings)\b|\bamount paid\b/i;
 
     function extractOcrLines(text) {
       return String(text == null ? '' : text)
@@ -1264,14 +1292,71 @@ tide tables still matter to the handful of boats that moor at the quay.
       return best;
     }
 
+    /* A line that is only a field label ("Invoice No.", "TOTAL"), used to
+       stop a next-line value search and to keep labels out of the vendor slot. */
+    function extractLabelLike(line) {
+      const text = String(line || '').trim();
+      if (!text) return false;
+      if (/[:：]\s*$/.test(text)) return true;
+      const aliases = Object.keys(EXTRACT_FIELD_ALIASES).flatMap(k => EXTRACT_FIELD_ALIASES[k]);
+      return aliases.some(alias => {
+        const hit = extractLabelRest(text, [alias]);
+        return hit && !hit.rest;
+      });
+    }
+
+    /* Read one field from a label line, then from the next two lines. The
+       second path covers label-above-value layouts without guessing: the
+       next line must parse as the field's own shape. */
+    function extractLabelValue(lines, index, field, spec, locale) {
+      const aliases = EXTRACT_FIELD_ALIASES[field] || [String(field).replace(/[_-]+/g, ' ').toLowerCase()];
+      const kind = spec && (spec.type || (spec.properties ? 'object' : (spec.items ? 'array' : null)));
+      const isDate = /date/i.test(field) ||
+        (spec && typeof spec.pattern === 'string' && spec.pattern.indexOf('\\d{4}') !== -1);
+      const line = lines[index];
+      const hit = extractLabelRest(line, aliases);
+      if (!hit) return null;
+      const parse = (text, source, strict) => {
+        if (!text) return null;
+        if (kind === 'number' || kind === 'integer') {
+          const n = extractLastMoney(text);
+          return n == null ? null : { value: n, source };
+        }
+        if (isDate) {
+          const d = extractIsoDate(text, { locale }) || extractIsoDate(line, { locale });
+          return d ? { value: d, source } : null;
+        }
+        if (/(number|no|id|code|reference)/i.test(field)) {
+          // On a following line only a real identifier shape counts; without
+          // this, a title line's next line (an address starting "220 …")
+          // would become the invoice number.
+          const v = extractIdFromLine(text) || (strict ? null : String(text).split(/\s+/)[0].replace(/[,;:]+$/, ''));
+          return v && /\d/.test(v) ? { value: v, source } : null;
+        }
+        const v = String(text).trim();
+        return v ? { value: v, source } : null;
+      };
+      const same = parse(hit.rest, line, false);
+      if (same) return same;
+      for (let j = index + 1; j <= Math.min(lines.length - 1, index + 2); j++) {
+        const next = lines[j];
+        if (!next || extractLabelLike(next)) return null;
+        const got = parse(next, line + ' → ' + next, true);
+        if (got) return got;
+      }
+      return null;
+    }
+
     /* Money values, including the separators OCR sees in the wild:
        $1,234.56 · 1.234,56 EUR · (120.00) · -9.60 · £86.40. */
     function extractMoneyValue(raw) {
       let s = String(raw == null ? '' : raw).trim();
       let neg = false;
       if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
-      if (/^-/.test(s)) { neg = true; s = s.slice(1); }
-      s = s.replace(/[$€£¥]|\b(?:USD|EUR|GBP|CHF)\b/gi, '').replace(/\s/g, '');
+      if (/^-\s*/.test(s)) { neg = true; s = s.replace(/^-\s*/, ''); }
+      // Some ledgers print a credit as a trailing minus: 120.00-
+      if (/-\s*$/.test(s)) { neg = true; s = s.replace(/-\s*$/, ''); }
+      s = s.replace(/[$€£¥]|\b(?:USD|EUR|GBP|CHF)\b/gi, '').replace(/['’\s]/g, '');
       if (!s) return null;
       const lastDot = s.lastIndexOf('.');
       const lastComma = s.lastIndexOf(',');
@@ -1279,8 +1364,8 @@ tide tables still matter to the handful of boats that moor at the quay.
       if (lastDot >= 0 && lastComma >= 0) dec = Math.max(lastDot, lastComma);
       else if (lastComma >= 0 && /,\d{2}$/.test(s)) dec = lastComma;
       else if (lastDot >= 0 && /\.\d{2}$/.test(s)) dec = lastDot;
-      if (dec >= 0) s = s.slice(0, dec).replace(/[.,]/g, '') + '.' + s.slice(dec + 1);
-      else s = s.replace(/[.,]/g, '');
+      if (dec >= 0) s = s.slice(0, dec).replace(/[.,'’]/g, '') + '.' + s.slice(dec + 1);
+      else s = s.replace(/[.,'’]/g, '');
       const n = Number(s);
       if (!isFinite(n)) return null;
       return neg ? -n : n;
@@ -1291,7 +1376,7 @@ tide tables still matter to the handful of boats that moor at the quay.
        numbers, quantities and percentages (8.5%) out. */
     function extractMoneyTokens(text) {
       const s = String(text == null ? '' : text);
-      const re = /[-−(]?\s?(?:[$€£¥]|\b(?:USD|EUR|GBP|CHF)\b)?\s?\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{2})?\)?/gi;
+      const re = /[-−(]?\s?(?:[$€£¥]|\b(?:USD|EUR|GBP|CHF)\b)?\s?\d+(?:[.,'’]\d{3})*(?:[.,]\d{2})?(?:\)|-)?/gi;
       const out = [];
       let m;
       while ((m = re.exec(s))) {
@@ -1305,7 +1390,7 @@ tide tables still matter to the handful of boats that moor at the quay.
         const after = s[end] || '';
         if (/[0-9A-Za-z]/.test(before) || /[0-9A-Za-z%]/.test(after)) continue;
         const hasCurrency = /[$€£¥]|\b(?:USD|EUR|GBP|CHF)\b/i.test(raw);
-        if (!hasCurrency && !/[.,]\d{2}\)?$/.test(raw)) continue;
+        if (!hasCurrency && !/[.,]\d{2}\)?-?$/.test(raw)) continue;
         const value = extractMoneyValue(raw);
         if (value != null) out.push({ value, raw, index: m.index });
       }
@@ -1323,8 +1408,9 @@ tide tables still matter to the handful of boats that moor at the quay.
 
     /* ISO first; then a day/month order that is unambiguous (dot-separated is
        day-first, as in most of Europe); then abbreviated month names. */
-    function extractIsoDate(text) {
+    function extractIsoDate(text, options) {
       const s = String(text == null ? '' : text);
+      const locale = options && options.locale;
       const iso = (y, mo, d) => {
         const Y = Number(y), M = Number(mo), D = Number(d);
         if (!(Y >= 1900 && Y <= 2200) || !(M >= 1 && M <= 12) || !(D >= 1 && D <= 31)) return null;
@@ -1338,6 +1424,10 @@ tide tables still matter to the handful of boats that moor at the quay.
         if (a > 12 && b <= 12) return iso(m[3], b, a);
         if (b > 12 && a <= 12) return iso(m[3], a, b);
         if (/\./.test(m[0])) return iso(m[3], b, a);
+        // An ambiguous slash date is resolved only by the document's locale
+        // (USD → month-first; EUR/GBP/CHF → day-first), never by a guess.
+        if (locale === 'US') return iso(m[3], a, b);
+        if (locale === 'EU') return iso(m[3], b, a);
         return null;
       }
       m = s.match(/\b(20\d{2})(\d{2})(\d{2})\b/);
@@ -1396,8 +1486,17 @@ tide tables still matter to the handful of boats that moor at the quay.
       const s = String(text == null ? '' : text);
       if (/€|\bEUR\b/i.test(s)) return 'EUR';
       if (/£|\bGBP\b/i.test(s)) return 'GBP';
+      if (/\bCHF\b/i.test(s)) return 'CHF';
       if (/\$|\bUSD\b/i.test(s)) return 'USD';
       return null;
+    }
+
+    /* Ambiguous slash dates need one locale. The printed currency is the
+       signal: USD is month-first, EUR/GBP/CHF are day-first. No marker means
+       no guess (extractIsoDate returns null). */
+    function extractLocaleHint(text) {
+      const cur = extractCurrency(text);
+      return cur === 'USD' ? 'US' : (cur ? 'EU' : null);
     }
 
     /* The vendor is whatever leads the page and is not a title, an address, a
@@ -1406,9 +1505,10 @@ tide tables still matter to the handful of boats that moor at the quay.
       const title = /^(invoice|receipt|statement|bill|bill to|tax invoice|purchase order|credit note|rechnung|beleg|quittung|facture)$/i;
       const address = /\b(street|st\.?|avenue|ave\.?|road|rd\.?|row|lane|way|square|suite|floor|tel|phone|fax|www\.|@|strasse|straße|gasse|weg|platz|gade)\b/i;
       const valueOnly = /^[\s#*.,:;()\-–—\d$€£¥]+$/;
+      const party = /^(bill to|ship to|sold to|client|customer|attention|attn)\b/i;
       for (const line of lines) {
         if (line.length < 3 || line.length > 70) continue;
-        if (title.test(line) || address.test(line) || valueOnly.test(line)) continue;
+        if (title.test(line) || address.test(line) || valueOnly.test(line) || party.test(line) || extractLabelLike(line)) continue;
         if (!/[A-Za-z]{2}/.test(line)) continue;
         if (extractIsoDate(line)) continue;
         if (extractMoneyTokens(line).length) continue;
@@ -1431,30 +1531,22 @@ tide tables still matter to the handful of boats that moor at the quay.
         out.push({ field, value, confidence, source: source || '' });
       };
 
-      // 1. Printed labels are the strongest evidence.
+      // 1. Printed labels are the strongest evidence. The locale comes from
+      // the document's currency so an ambiguous 03/04/2026 has one reading.
+      const currency = extractCurrency(ocrText);
+      const locale = currency === 'USD' ? 'US' : (currency ? 'EU' : null);
       Object.keys(props).forEach(field => {
         const spec = props[field] || {};
         const kind = spec.type || (spec.properties ? 'object' : (spec.items ? 'array' : null));
         if (kind === 'object' || kind === 'array') return;
-        const aliases = EXTRACT_FIELD_ALIASES[field] || [String(field).replace(/[_-]+/g, ' ').toLowerCase()];
-        const isDate = /date/i.test(field) ||
-          (typeof spec.pattern === 'string' && spec.pattern.indexOf('\\d{4}') !== -1);
-        for (const line of lines) {
-          const hit = extractLabelRest(line, aliases);
-          if (!hit || !hit.rest) continue;
-          if (kind === 'number' || kind === 'integer') {
-            const n = extractLastMoney(hit.rest);
-            if (n != null) { add(field, n, 'high', line); return; }
-          } else if (isDate) {
-            const d = extractIsoDate(hit.rest) || extractIsoDate(line);
-            if (d) { add(field, d, 'high', line); return; }
-          } else if (/(number|no|id|code|reference)/i.test(field)) {
-            const v = extractIdFromLine(hit.rest) || hit.rest.split(/\s+/)[0].replace(/[,;:]+$/, '');
-            if (v && /\d/.test(v)) { add(field, v, 'high', line); return; }
-          } else {
-            const v = hit.rest.trim();
-            if (v) { add(field, v, 'high', line); return; }
-          }
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          // A previous balance or an amount already paid is not this total.
+          if ((field === 'total' || field === 'subtotal' || field === 'tax') && EXTRACT_DECOY_LABELS.test(line)) continue;
+          const got = extractLabelValue(lines, i, field, spec, locale);
+          if (!got) continue;
+          add(field, got.value, 'high', got.source);
+          return;
         }
       });
 
@@ -1470,13 +1562,13 @@ tide tables still matter to the handful of boats that moor at the quay.
       }
 
       if (!seen.has('invoice_date')) {
-        const dates = lines.map(l => extractIsoDate(l)).filter(Boolean);
+        const dates = lines.map(l => extractIsoDate(l, { locale })).filter(Boolean);
         const unique = [...new Set(dates)];
         if (unique.length === 1) {
-          add('invoice_date', unique[0], 'high', lines.find(l => extractIsoDate(l)) || '');
+          add('invoice_date', unique[0], 'high', lines.find(l => extractIsoDate(l, { locale }) === unique[0]) || '');
         } else if (unique.length > 1) {
-          const ctx = lines.find(l => /date|datum/i.test(l) && extractIsoDate(l));
-          if (ctx) add('invoice_date', extractIsoDate(ctx), 'medium', ctx);
+          const ctx = lines.find(l => /date|datum/i.test(l) && extractIsoDate(l, { locale }));
+          if (ctx) add('invoice_date', extractIsoDate(ctx, { locale }), 'medium', ctx);
         }
       }
 
@@ -1502,6 +1594,19 @@ tide tables still matter to the handful of boats that moor at the quay.
       if (!seen.has('currency') && props.currency) {
         const cur = extractCurrency(ocrText);
         if (cur) add('currency', cur, 'high', 'currency marker in the document');
+      }
+
+      // A trailing minus at the end of a line is a common OCR casualty. When
+      // subtotal + tax = -total within a cent, the printed total is a credit
+      // whose sign was lost; restore it from the document's own arithmetic.
+      const byField = Object.fromEntries(out.map(c => [c.field, c]));
+      const sub = byField.subtotal, tax = byField.tax, total = byField.total;
+      if (sub && tax && total &&
+          [sub.value, tax.value, total.value].every(v => typeof v === 'number') &&
+          Math.abs(sub.value + tax.value + total.value) <= 0.02 &&
+          Math.abs(sub.value + tax.value) > 0.02) {
+        total.value = -total.value;
+        total.source = `${total.source} (sign inferred from subtotal + tax)`;
       }
 
       return out;
@@ -1590,17 +1695,22 @@ tide tables still matter to the handful of boats that moor at the quay.
         ? `${badGrounding.length} required value(s) do not appear in the OCR text`
         : 'every required value appears in the OCR text' });
       const conf = typeof s.ocrConfidence === 'number' ? s.ocrConfidence : null;
+      const minCoverage = typeof s.minCoverage === 'number' ? s.minCoverage : 0.8;
+      const minConfidence = typeof s.minConfidence === 'number' ? s.minConfidence : 50;
       checklist.push({ item: 'OCR confidence', finding: conf == null ? 'not reported' : `${conf.toFixed(0)}%` });
-      const confidenceOk = conf == null || conf >= 50;
-      const ok = coverage >= 0.8 && badGrounding.length === 0 && confidenceOk;
+      const confidenceOk = conf == null || conf >= minConfidence;
+      const coverageOk = coverage >= minCoverage;
+      const ok = coverageOk && badGrounding.length === 0 && confidenceOk;
       return {
         ok, code: ok ? 'verified' : 'insufficient-evidence', checklist, coverage,
+        thresholds: { minCoverage, minConfidence },
         reason: ok
           ? `${anchored.length}/${required.length} required fields anchored to OCR evidence, checks pass` +
             (conf != null ? `, OCR ${conf.toFixed(0)}%` : '')
           : `deterministic evidence incomplete (${anchored.length}/${required.length} anchored` +
+            (coverageOk ? '' : `, coverage ${(coverage * 100).toFixed(0)}% < ${(minCoverage * 100).toFixed(0)}%`) +
             (badGrounding.length ? `, ${badGrounding.length} value(s) not in OCR` : '') +
-            (confidenceOk ? '' : `, OCR confidence ${conf.toFixed(0)}%`) + ')',
+            (confidenceOk ? '' : `, OCR confidence ${conf.toFixed(0)}% < ${minConfidence}%`) + ')',
       };
     }
 
@@ -1701,7 +1811,7 @@ tide tables still matter to the handful of boats that moor at the quay.
 
     /* Golden extraction scoring: one credit per expected leaf field, so a draft
        that gets the total right but the date wrong is visible as partial. */
-    function extractScore(actual, expected) {
+    function extractLeafEntries(expected) {
       const leaves = [];
       (function walk(v, path) {
         if (Array.isArray(v)) { v.forEach((x, i) => walk(x, `${path}[${i}]`)); return; }
@@ -1709,19 +1819,34 @@ tide tables still matter to the handful of boats that moor at the quay.
           Object.keys(v).sort().forEach(k => walk(v[k], path ? `${path}.${k}` : k));
           return;
         }
-        leaves.push([path, v]);
+        leaves.push({ path, want: v });
       })(expected, '');
+      return leaves;
+    }
+
+    function extractLeafMatches(got, want) {
+      if (typeof want === 'number') return typeof got === 'number' && Math.abs(got - want) <= 0.005;
+      if (typeof want === 'string') return typeof got === 'string' && got.trim().toLowerCase() === want.trim().toLowerCase();
+      if (typeof want === 'boolean') return got === want;
+      return extractCanonical(got) === extractCanonical(want);
+    }
+
+    function extractFieldReport(actual, expected) {
+      return extractLeafEntries(expected).map(({ path, want }) => {
+        const got = extractGet(actual, path);
+        return { path, expected: want, actual: got === undefined ? null : got, ok: extractLeafMatches(got, want) };
+      });
+    }
+
+    function extractScore(actual, expected) {
+      const leaves = extractLeafEntries(expected);
       if (!leaves.length) return null;
       let matched = 0;
       const missed = [];
-      leaves.forEach(([path, want]) => {
+      leaves.forEach(({ path, want }) => {
         const got = extractGet(actual, path);
-        let ok;
-        if (typeof want === 'number') ok = typeof got === 'number' && Math.abs(got - want) <= 0.005;
-        else if (typeof want === 'string') ok = typeof got === 'string' && got.trim().toLowerCase() === want.trim().toLowerCase();
-        else if (typeof want === 'boolean') ok = got === want;
-        else ok = extractCanonical(got) === extractCanonical(want);
-        if (ok) matched++; else missed.push(path);
+        if (extractLeafMatches(got, want)) matched++;
+        else missed.push(path);
       });
       const score = matched / leaves.length;
       const tier = score >= 0.999 ? 'pass' : score > 0 ? 'partial' : 'fail';
@@ -2824,7 +2949,8 @@ tide tables still matter to the handful of boats that moor at the quay.
             tokens = Math.max(0, total - promptLen);
             promptTokens = promptLen || null;
           } catch (e) {}
-          return { text, tokens: tokens || Math.round(text.length / 4), promptTokens, ttftMs };
+          return { text, tokens: tokens || Math.round(text.length / 4), promptTokens, ttftMs,
+                   hitMaxTokens: tokens ? tokens >= maxNew - 1 : false };
         },
         reset() {
           try { lm.dispose && lm.dispose(); } catch (e) {}
@@ -3689,7 +3815,41 @@ tide tables still matter to the handful of boats that moor at the quay.
       return tesseractPromise;
     }
 
-    async function runOcrBaseline(blob, lang, card) {
+    /* Optional OCR input preparation. The default path passes the original
+       blob through; the lab can ask for a larger, gray, higher-contrast page.
+       The VLM always receives the original image. */
+    async function ocrPreprocess(blob, opts) {
+      const o = opts || {};
+      if (!o.scale && !o.grayscale && !o.contrast) return blob;
+      const bmp = await createImageBitmap(blob);
+      const scale = Number(o.scale) || 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bmp.width * scale));
+      canvas.height = Math.max(1, Math.round(bmp.height * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      if (o.grayscale || o.contrast) {
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const d = img.data;
+        const c = Number(o.contrast) || 1;
+        for (let i = 0; i < d.length; i += 4) {
+          let v = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+          if (c !== 1) v = Math.max(0, Math.min(255, (v - 128) * c + 128));
+          if (o.grayscale) { d[i] = d[i + 1] = d[i + 2] = v; }
+          else if (c !== 1) {
+            d[i] = Math.max(0, Math.min(255, (d[i] - 128) * c + 128));
+            d[i + 1] = Math.max(0, Math.min(255, (d[i + 1] - 128) * c + 128));
+            d[i + 2] = Math.max(0, Math.min(255, (d[i + 2] - 128) * c + 128));
+          }
+        }
+        ctx.putImageData(img, 0, 0);
+      }
+      if (bmp.close) bmp.close();
+      return canvas;
+    }
+
+    async function runOcrBaseline(blob, lang, card, opts) {
+      const options = opts || {};
       const T = await getTesseract();
       card.setStatus('OCR — loading Tesseract…');
       const worker = await T.createWorker(lang || 'eng', 1, {
@@ -3701,13 +3861,24 @@ tide tables still matter to the handful of boats that moor at the quay.
         },
       });
       try {
-        const { data } = await worker.recognize(blob);
+        if (options.psm || options.preserveInterwordSpaces || options.dpi) {
+          try {
+            await worker.setParameters({
+              ...(options.psm ? { tessedit_pageseg_mode: String(options.psm) } : {}),
+              ...(options.preserveInterwordSpaces ? { preserve_interword_spaces: '1' } : {}),
+              ...(options.dpi ? { user_defined_dpi: String(options.dpi) } : {}),
+            });
+          } catch (e) { /* older Tesseract.js builds ignore worker parameters */ }
+        }
+        const input = await ocrPreprocess(blob, options);
+        const { data } = await worker.recognize(input);
         const text = String((data && data.text) || '').trim();
         return {
           text,
           confidence: data && typeof data.confidence === 'number' ? data.confidence : null,
           words: text ? text.split(/\s+/).filter(Boolean).length : 0,
           source: 'tesseract',
+          psm: options.psm || null,
         };
       } finally {
         try { await worker.terminate(); } catch (e) {}
@@ -3732,9 +3903,12 @@ tide tables still matter to the handful of boats that moor at the quay.
       };
       const stages = [];
       const passTokens = Math.min(1400, Math.max(200, maxTokens || 1200));
-      let totalTokens = 0, ocr = null, draft = null, checks = [], passes = 0, patchesTotal = 0, groundedTotal = 0;
+      let totalTokens = 0, ocr = null, draft = null, modelDraft = null, checks = [], passes = 0, patchesTotal = 0, groundedTotal = 0;
+      let lastReply = '';
       let candidates = [];
+      let ocrOnlyDraft = null, ocrOnlyScore = null;
       let modelDraftScore = null;
+      let truncated = false;
       let verdictSource = null;
       // 'pending' until a verdict decides: 'approved' or 'review'. Starting at
       // 'review' would make the verify loop's `outcome === 'pending'` guard skip
@@ -3757,7 +3931,7 @@ tide tables still matter to the handful of boats that moor at the quay.
         s.phase = 'ocr';
         card.setStatus('OCR — baseline…');
         try {
-          ocr = await runOcrBaseline(visionBlob, cfg.lang, card);
+          ocr = await runOcrBaseline(visionBlob, cfg.lang, card, cfg.ocr);
           log(`✔ ${model.label} OCR — ${ocr.text.length} chars` +
             (ocr.confidence != null ? ` · ${ocr.confidence.toFixed(0)}% confidence` : ''), 'ok');
         } catch (e) {
@@ -3798,7 +3972,8 @@ tide tables still matter to the handful of boats that moor at the quay.
             });
             const ms = (performance.now() - start) / 1000;
             return { text: r.text || '', tokens: r.tokens || 0, promptTokens: r.promptTokens != null ? r.promptTokens : null,
-                     ttftMs, ms, promptChars: prompt.length + (sysPrompt ? sysPrompt.length : 0) };
+                     ttftMs, ms, promptChars: prompt.length + (sysPrompt ? sysPrompt.length : 0),
+                     hitMaxTokens: !!r.hitMaxTokens };
           } finally {
             s.watchStall = false; s.stalled = false;
           }
@@ -3827,10 +4002,20 @@ tide tables still matter to the handful of boats that moor at the quay.
         say('\n── OCR LABEL CANDIDATES ───────────────');
         say(extractCandidateText(candidates));
 
+        // The deterministic-only baseline: what the printed labels and value
+        // shapes can prove without the model. It is scored separately so the
+        // final number has an attributable split.
+        ocrOnlyDraft = extractGroundDraft({}, candidates, cfg.schema).draft;
+        ocrOnlyScore = cfg.expected ? extractScore(ocrOnlyDraft, cfg.expected) : null;
+        say(`OCR-only baseline (no model): ${ocrOnlyScore ? ocrOnlyScore.detail : 'not scored'}`);
+        const ocrLocale = extractLocaleHint(ocr.text);
+
         // ---- 2. initial draft (deterministic-ish baseline) ----------------
         card.setStatus('Extracting initial draft…');
         const init = await visionCall(extractInitialPrompt(cfg.schemaText, ocr.text, candidates), EXTRACT_SYSTEM_INITIAL, 'extract · pass 0');
+        lastReply = init.text || '';
         totalTokens += init.tokens;
+        truncated = truncated || init.hitMaxTokens;
         stages.push(stageOf(init));
         say('\n── PASS 0 · INITIAL EXTRACTION ───────────────');
         say(`${init.tokens} ~tok · ${fmt(init.ms)}s`);
@@ -3845,12 +4030,14 @@ tide tables still matter to the handful of boats that moor at the quay.
           } else {
             const repair = await visionCall(extractRepairPrompt(cfg.schemaText, init.text), EXTRACT_SYSTEM_INITIAL, 'extract · JSON repair');
             totalTokens += repair.tokens;
+            truncated = truncated || repair.hitMaxTokens;
             stages.push(stageOf(repair));
             parsed = extractParseJsonObject(repair.text);
           }
         }
         if (parsed) {
           draft = extractCoerce(parsed, cfg.schema);
+          modelDraft = extractClone(draft);
           modelDraftScore = cfg.expected ? extractScore(draft, cfg.expected) : null;
           if (modelDraftScore) say(`model draft score before OCR anchoring: ${modelDraftScore.detail}`);
           const anchored = extractGroundDraft(draft, candidates, cfg.schema);
@@ -3901,7 +4088,7 @@ tide tables still matter to the handful of boats that moor at the quay.
         if (draft != null) {
           const evidence = extractEvidenceVerdict({
             draft, schema: cfg.schema, checks, candidates,
-            grounding: extractGrounding(draft, ocr.text, cfg.schema),
+            grounding: extractGrounding(draft, ocr.text, cfg.schema, { locale: ocrLocale }),
             ocrConfidence: ocr.confidence,
           });
           say('\n── DETERMINISTIC VERDICT ───────────────');
@@ -3922,7 +4109,7 @@ tide tables still matter to the handful of boats that moor at the quay.
           if (stopped) throw new Error('stopped');
           passes = pass;
           say(`\n── PASS ${pass}/${cfg.maxPasses} · CHECKLIST AUDIT + PATCHES ───────────────`);
-          const grounding = extractGrounding(draft, ocr.text, cfg.schema);
+          const grounding = extractGrounding(draft, ocr.text, cfg.schema, { locale: ocrLocale });
           const vr = await visionCall(extractVerifyPrompt({
             schemaText: cfg.schemaText, ocrText: ocr.text, draft, errors: checks, grounding, candidates,
             pass, maxPasses: cfg.maxPasses,
@@ -3956,7 +4143,7 @@ tide tables still matter to the handful of boats that moor at the quay.
 
           const passEvidence = extractEvidenceVerdict({
             draft, schema: cfg.schema, checks, candidates,
-            grounding: extractGrounding(draft, ocr.text, cfg.schema),
+            grounding: extractGrounding(draft, ocr.text, cfg.schema, { locale: ocrLocale }),
             ocrConfidence: ocr.confidence,
           });
           if (passEvidence.ok) {
@@ -4026,11 +4213,19 @@ tide tables still matter to the handful of boats that moor at the quay.
         result.harness = {
           outcome, reason, passes, patches: patchesTotal, checks,
           ocr: { chars: ocr.text.length, confidence: ocr.confidence, words: ocr.words, source: ocr.source },
-          anchored: groundedTotal, ocrCandidates: candidates.length,
+          ocrText: ocr.text, ocrConfidence: ocr.confidence, ocrSource: ocr.source,
+          anchored: groundedTotal, ocrCandidates: candidates.length, candidates,
           verdict: verdictSource || (outcome === 'approved' ? 'model' : 'review'),
           modelScore: modelDraftScore ? { score: modelDraftScore.score, tier: modelDraftScore.tier } : null,
+          ocrOnly: { score: ocrOnlyScore ? ocrOnlyScore.score : null, tier: ocrOnlyScore ? ocrOnlyScore.tier : null,
+                    draft: ocrOnlyDraft },
+          modelDraft,
+          finalDraft: draft,
+          fields: cfg.expected ? extractFieldReport(draft, cfg.expected) : [],
+          lineItemsScore: cfg.lineItemsExpected ? extractScore(draft, cfg.lineItemsExpected) : null,
+          truncated,
           schemaFields: Object.keys(cfg.schema.properties || {}).length,
-          expected: cfg.expected, trace: storedTrace,
+          expected: cfg.expected, trace: storedTrace, rawReply: lastReply,
         };
 
         const lastStage = stages[stages.length - 1] || null;
@@ -4116,44 +4311,64 @@ tide tables still matter to the handful of boats that moor at the quay.
       };
     }
 
+    let corpusProgress = { running: false, done: 0, total: 0, phase: '' };
+    let corpusAbort = false;
+
+    function corpusMean(rows, key) {
+      const scored = rows.filter(r => r[key] != null);
+      return scored.length ? scored.reduce((a, r) => a + r[key], 0) / scored.length : null;
+    }
+
     function renderCorpusResults(model, rows, total) {
       const host = $('#corpusResults');
       if (!host) return;
       const pct = v => v == null ? '—' : (v * 100).toFixed(1) + '%';
-      const cls = v => v == null ? '' : v >= 0.95 ? 'score-pass' : v > 0 ? 'score-partial' : 'score-fail';
-      const scored = rows.filter(r => r.final != null);
-      const overall = scored.length ? scored.reduce((a, r) => a + r.final, 0) / scored.length : 0;
+      const cls = v => v == null ? '' : v >= 0.9 ? 'score-pass' : v > 0 ? 'score-partial' : 'score-fail';
+      const overall = corpusMean(rows, 'final');
+      const ocrOnlyOverall = corpusMean(rows, 'ocrOnly');
+      const showItems = rows.some(r => r.lineItems != null);
       host.innerHTML = `<div class="table-container"><table>
-        <thead><tr><th>Document</th><th>OCR</th><th>Model draft</th><th>Final</th><th>Anchored</th><th>Outcome</th></tr></thead>
+        <thead><tr><th>Document</th><th>OCR</th><th>OCR-only</th><th>Model draft</th><th>Final</th>${showItems ? '<th>Line items</th>' : ''}<th>Anchored</th><th>Verdict</th></tr></thead>
         <tbody>${rows.map(r => `<tr>
-          <td><b>${escHTML(r.id)}</b><br><span class="hint">${escHTML(r.note || '')}</span></td>
+          <td><b>${escHTML(r.id)}</b><br><span class="hint">${escHTML(r.note || '')}</span>${r.truncated ? ' <span class="badge warn">truncated</span>' : ''}</td>
           <td>${r.ocrConfidence == null ? '—' : Math.round(r.ocrConfidence) + '%'}</td>
+          <td class="${cls(r.ocrOnly)}">${pct(r.ocrOnly)}</td>
           <td class="${cls(r.modelDraft)}">${pct(r.modelDraft)}</td>
           <td class="${cls(r.final)}">${pct(r.final)}</td>
+          ${showItems ? `<td class="${cls(r.lineItems)}">${pct(r.lineItems)}</td>` : ''}
           <td>${r.anchored}</td>
           <td>${r.verdict === 'deterministic' ? '✅ verified' : (r.outcome === 'approved' ? '✅ approved' : '⚠️ review')}</td>
         </tr>`).join('')}</tbody></table></div>
-        <p class="hint" style="margin:0.45rem 0 0;">Overall field accuracy <b>${(overall * 100).toFixed(1)}%</b> across ${scored.length}/${total} documents · ${escHTML(model.label)}. Final is scored after deterministic OCR anchoring; model draft is scored before it.</p>`;
+        <p class="hint" style="margin:0.45rem 0 0;"><b>Final ${overall == null ? '—' : (overall * 100).toFixed(1) + '%'}</b> · OCR-only ${ocrOnlyOverall == null ? '—' : (ocrOnlyOverall * 100).toFixed(1) + '%'} · model draft ${corpusMean(rows, 'modelDraft') == null ? '—' : (corpusMean(rows, 'modelDraft') * 100).toFixed(1) + '%'} · ${rows.filter(r => r.final != null).length}/${total} documents · ${escHTML(model.label)}. Final is scored after deterministic OCR anchoring; OCR-only and model draft are scored before it.</p>`;
     }
 
-    async function runCorpusFromPanel() {
+    async function runCorpusFromPanel(opts = {}) {
       if (corpusRunning) return;
-      const model = MODELS.find(m => m.id === $('#corpusModel').value);
+      const config = opts || {};
+      const model = MODELS.find(m => m.id === (config.modelId || $('#corpusModel').value));
       const status = $('#corpusStatus');
       if (!model) { status.textContent = 'No vision model available — load the page from the repo root.'; return; }
       corpusRunning = true;
+      corpusAbort = false;
       const btn = $('#corpusRun');
       btn.disabled = true;
       const prev = { blob: visionBlob, image: visionImage, name: visionImageName };
       status.textContent = 'Loading corpus manifest…';
       try {
         const man = await loadCorpusManifest();
+        let docs = man.documents;
+        if (Array.isArray(config.ids) && config.ids.length) docs = docs.filter(d => config.ids.includes(d.id));
+        if (config.split) docs = docs.filter(d => d.split === config.split);
+        if (config.maxDocs) docs = docs.slice(0, config.maxDocs);
         $('#corpusResults').innerHTML = '';
         const rows = [];
         const card = corpusCard(status);
-        for (let i = 0; i < man.documents.length; i++) {
-          const doc = man.documents[i];
-          status.textContent = `Corpus ${i + 1}/${man.documents.length} — ${doc.id} · OCR + ${model.label}…`;
+        corpusProgress = { running: true, done: 0, total: docs.length, phase: 'starting' };
+        for (let i = 0; i < docs.length; i++) {
+          if (corpusAbort) break;
+          const doc = docs[i];
+          status.textContent = `Corpus ${i + 1}/${docs.length} — ${doc.id} · OCR + ${model.label}…`;
+          corpusProgress.phase = status.textContent;
           const res = await fetch('fixtures/corpus/' + doc.file, { cache: 'no-store' });
           if (!res.ok) throw new Error(`Could not load ${doc.file}`);
           const blob = await res.blob();
@@ -4162,31 +4377,146 @@ tide tables still matter to the handful of boats that moor at the quay.
           visionImageName = doc.file;
           const cfg = {
             schema: man.schema, schemaText: JSON.stringify(man.schema), expected: doc.expected,
-            maxPasses: 1, mathRule: extractMathRule('subtotal, tax, total'),
-            mathSpec: 'subtotal, tax, total', lang: 'eng',
+            lineItemsExpected: doc.line_items_expected || null,
+            maxPasses: config.maxPasses != null ? config.maxPasses : 1,
+            mathRule: extractMathRule('subtotal, tax, total'),
+            mathSpec: 'subtotal, tax, total', lang: config.lang || 'eng',
+            ocr: config.ocr || null,
           };
-          const out = await runExtractionHarness(model, card, cfg, 200);
+          const out = await runExtractionHarness(model, card, cfg, config.maxTokens || 200);
           const h = out.harness || {};
           const sc = out.scores[0] || null;
-          rows.push({ id: doc.id, note: doc.note, ocrConfidence: h.ocr ? h.ocr.confidence : null,
-            modelDraft: h.modelScore ? h.modelScore.score : null, final: sc ? sc.score : null,
-            anchored: h.anchored || 0, outcome: h.outcome, verdict: h.verdict });
-          renderCorpusResults(model, rows, man.documents.length);
+          rows.push({ id: doc.id, note: doc.note, class: doc.class, split: doc.split,
+            ocrConfidence: h.ocr ? h.ocr.confidence : null,
+            ocrOnly: h.ocrOnly ? h.ocrOnly.score : null,
+            modelDraft: h.modelScore ? h.modelScore.score : null,
+            final: sc ? sc.score : null,
+            lineItems: h.lineItemsScore ? h.lineItemsScore.score : null,
+            anchored: h.anchored || 0, outcome: h.outcome, verdict: h.verdict,
+            truncated: !!h.truncated, reason: h.reason || '',
+            fields: h.fields || [], modelDraftRaw: h.modelDraft || null,
+            candidates: h.candidates || [], trace: h.trace || '',
+            rawReply: h.rawReply || '',
+            ocrText: config.captureOcr ? h.ocrText : undefined });
+          corpusProgress.done = i + 1;
+          renderCorpusResults(model, rows, docs.length);
         }
-        const scored = rows.filter(r => r.final != null);
-        const overall = scored.length ? scored.reduce((a, r) => a + r.final, 0) / scored.length : 0;
-        status.textContent = `Corpus complete — ${scored.length} documents, overall ${(overall * 100).toFixed(1)}% field accuracy.`;
-        window.__lastCorpus = { model: model.id, label: model.label, at: new Date().toISOString(), overall, rows };
-        log(`✔ Extraction corpus ${(overall * 100).toFixed(1)}% — ${model.label}`, overall >= 0.95 ? 'ok' : 'warn');
+        const overall = corpusMean(rows, 'final');
+        const ocrOnlyOverall = corpusMean(rows, 'ocrOnly');
+        const fmtPct = v => v == null ? '—' : (v * 100).toFixed(1) + '%';
+        status.textContent = corpusAbort
+          ? `Corpus stopped after ${rows.length} document(s).`
+          : `Corpus complete — ${rows.length} documents, final ${fmtPct(overall)}, OCR-only ${fmtPct(ocrOnlyOverall)}.`;
+        corpusProgress.phase = status.textContent;
+        window.__lastCorpus = { model: model.id, label: model.label, at: new Date().toISOString(),
+          overall, ocrOnlyOverall, config: { ...config, modelId: model.id }, rows };
+        $('#corpusDownload').disabled = false;
+        log(`✔ Extraction corpus ${fmtPct(overall)} final / ${fmtPct(ocrOnlyOverall)} OCR-only — ${model.label}`,
+          overall != null && overall >= 0.9 ? 'ok' : 'warn');
       } catch (e) {
         status.textContent = 'Corpus failed: ' + e.message;
         log(`✖ Extraction corpus — ${e.message}`, 'err');
       } finally {
         visionBlob = prev.blob; visionImage = prev.image; visionImageName = prev.name;
         corpusRunning = false;
+        corpusProgress.running = false;
         btn.disabled = false;
       }
     }
+
+    /* Fast deterministic sweep: Tesseract + candidate grounding only. No VLM
+       download or inference, so a 20-document corpus finishes in seconds and
+       can be iterated on in the browser without waiting for 500M weights. */
+    async function runCorpusOcrOnly(opts = {}) {
+      if (corpusRunning) return;
+      const config = opts || {};
+      const status = $('#corpusStatus');
+      corpusRunning = true;
+      corpusAbort = false;
+      const prev = { blob: visionBlob, image: visionImage, name: visionImageName };
+      $('#corpusRun').disabled = true;
+      try {
+        const man = await loadCorpusManifest();
+        let docs = man.documents;
+        if (Array.isArray(config.ids) && config.ids.length) docs = docs.filter(d => config.ids.includes(d.id));
+        if (config.split) docs = docs.filter(d => d.split === config.split);
+        $('#corpusResults').innerHTML = '';
+        const rows = [];
+        const card = corpusCard(status);
+        corpusProgress = { running: true, done: 0, total: docs.length, phase: 'starting' };
+        for (let i = 0; i < docs.length; i++) {
+          if (corpusAbort) break;
+          const doc = docs[i];
+          status.textContent = `OCR-only ${i + 1}/${docs.length} — ${doc.id}…`;
+          corpusProgress.phase = status.textContent;
+          const res = await fetch('fixtures/corpus/' + doc.file, { cache: 'no-store' });
+          if (!res.ok) throw new Error(`Could not load ${doc.file}`);
+          const blob = await res.blob();
+          const ocr = await runOcrBaseline(blob, config.lang || 'eng', card, config.ocr || null);
+          const candidates = extractOcrCandidates(ocr.text, man.schema);
+          const seeded = extractGroundDraft({}, candidates, man.schema);
+          const draft = seeded.draft;
+          const checks = extractValidate(draft, man.schema, extractMathRule('subtotal, tax, total'));
+          const locale = extractLocaleHint(ocr.text);
+          const evidence = extractEvidenceVerdict({ draft, schema: man.schema, checks, candidates,
+            grounding: extractGrounding(draft, ocr.text, man.schema, { locale }), ocrConfidence: ocr.confidence });
+          const score = extractScore(draft, doc.expected);
+          const lineItems = doc.line_items_expected ? extractScore(draft, doc.line_items_expected) : null;
+          rows.push({ id: doc.id, note: doc.note, class: doc.class, split: doc.split,
+            ocrConfidence: ocr.confidence, ocrOnly: score ? score.score : null,
+            modelDraft: null, final: score ? score.score : null,
+            lineItems: lineItems ? lineItems.score : null,
+            anchored: seeded.applied.length, outcome: evidence.ok ? 'approved' : 'review',
+            verdict: evidence.ok ? 'deterministic' : 'review', truncated: false,
+            reason: evidence.reason, fields: extractFieldReport(draft, doc.expected),
+            ocrText: ocr.text, candidates, draft });
+          corpusProgress.done = i + 1;
+          renderCorpusResults({ label: 'OCR-only (no model)' }, rows, docs.length);
+        }
+        const overall = corpusMean(rows, 'final');
+        const fmtPct = v => v == null ? '—' : (v * 100).toFixed(1) + '%';
+        status.textContent = corpusAbort
+          ? `OCR-only stopped after ${rows.length} document(s).`
+          : `OCR-only complete — ${rows.length} documents, ${fmtPct(overall)} field accuracy.`;
+        corpusProgress.phase = status.textContent;
+        window.__lastCorpus = { model: 'ocr-only', label: 'OCR-only (no model)', at: new Date().toISOString(),
+          overall, ocrOnlyOverall: overall, config: { ...config, modelId: null }, rows };
+        $('#corpusDownload').disabled = false;
+        log(`✔ OCR-only sweep ${fmtPct(overall)} across ${rows.length} documents`,
+          overall != null && overall >= 0.9 ? 'ok' : 'warn');
+      } catch (e) {
+        status.textContent = 'OCR-only sweep failed: ' + e.message;
+        log(`✖ OCR-only sweep — ${e.message}`, 'err');
+      } finally {
+        visionBlob = prev.blob; visionImage = prev.image; visionImageName = prev.name;
+        corpusRunning = false;
+        corpusProgress.running = false;
+        $('#corpusRun').disabled = false;
+      }
+    }
+
+    function downloadLastCorpus() {
+      if (!window.__lastCorpus) return;
+      const payload = JSON.stringify(window.__lastCorpus, null, 2);
+      const blob = new Blob([payload], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `extraction-corpus-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+
+    window.__extractionLab = {
+      run: opts => runCorpusFromPanel(opts || {}),
+      ocrOnly: opts => runCorpusOcrOnly(opts || {}),
+      status: () => ({ ...corpusProgress, status: $('#corpusStatus') ? $('#corpusStatus').textContent : '' }),
+      last: () => window.__lastCorpus || null,
+      download: downloadLastCorpus,
+      abort: () => { corpusAbort = true; },
+    };
 
     /* Combine per-turn grades into one score for the run (mean score, pass only
        when every graded turn passed). */
@@ -5259,7 +5589,9 @@ tide tables still matter to the handful of boats that moor at the quay.
     }
     setupDropzone('#docDrop', '#docInput', onDocFile);
     $('#docClear').onclick = () => { $('#docInput').value = ''; onDocFile(null); };
-    $('#corpusRun').onclick = runCorpusFromPanel;
+    $('#corpusRun').onclick = () => runCorpusFromPanel();
+    $('#corpusOcrRun').onclick = () => runCorpusOcrOnly();
+    $('#corpusDownload').onclick = downloadLastCorpus;
     fillCorpusModels();
 
     const FILE_DEFAULT_LABEL = '.txt · .md · .csv · .json · .html · .js · .css · max ~20 KB';

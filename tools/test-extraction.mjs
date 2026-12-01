@@ -36,8 +36,10 @@ const names = [
   'extractOcrCandidates', 'extractGroundDraft', 'extractCandidateText',
   'extractMoneyValue', 'extractMoneyTokens', 'extractLastMoney', 'extractIsoDate',
   'extractAmountTriple', 'extractIdFromLine', 'extractCurrency', 'extractHeaderLine',
-  'extractEvidenceVerdict', 'extractOutputTemplate',
+  'extractLabelValue', 'extractLabelLike', 'extractLocaleHint',
+  'extractEvidenceVerdict', 'extractOutputTemplate', 'extractCoerce',
   'extractCanonical', 'extractHash', 'extractNextStep', 'extractParseVerdict', 'extractScore',
+  'extractLeafEntries', 'extractLeafMatches', 'extractFieldReport',
   'extractInitialPrompt', 'extractRepairPrompt', 'extractVerifyPrompt', 'extractLooksDegenerate',
 ];
 let X;
@@ -216,6 +218,13 @@ const labelOcr = [
   'Total 108.00',
   'Thank you',
 ].join('\n');
+console.log('\nextractParseJsonObject (reply salvage)');
+eq('a plain JSON object parses', X.extractParseJsonObject('{"total": 10}'), { total: 10 });
+eq('an empty prefix does not beat the real extraction',
+  X.extractParseJsonObject('{}\n{"vendor":"Acme","total":10}'), { vendor: 'Acme', total: 10 });
+eq('a fenced reply still parses', X.extractParseJsonObject('```json\n{"total": 10}\n```'), { total: 10 });
+eq('prose around the object is tolerated', X.extractParseJsonObject('Here you go: {"total": 10} done'), { total: 10 });
+
 const cands = X.extractOcrCandidates(labelOcr, schema);
 const cand = f => cands.find(c => c.field === f) || {};
 eq('vendor falls back to the first non-address line', cand('vendor').value, 'ACME TOOLS LLC');
@@ -243,8 +252,13 @@ eq('medium-confidence candidates do not override', X.extractGroundDraft({ vendor
 console.log('\nextractMoneyValue / extractMoneyTokens (separators, signs)');
 eq('US thousands and cents', X.extractMoneyValue('$1,234.56'), 1234.56);
 eq('EU thousands and decimal comma', X.extractMoneyValue('1.234,56 EUR'), 1234.56);
+eq('a four-digit EU amount without thousands', X.extractMoneyValue('1234,56'), 1234.56);
+eq('EU thousands and decimal comma are tokenized', X.extractMoneyTokens('1.234,56 EUR').map(t => t.value), [1234.56]);
 eq('parentheses mean negative', X.extractMoneyValue('($129.60)'), -129.6);
 eq('a leading minus with a symbol', X.extractMoneyValue('-$129.60'), -129.6);
+eq('a trailing minus is a credit', X.extractMoneyValue('120.00-'), -120);
+eq('a trailing minus with currency', X.extractMoneyValue('USD 129.60-'), -129.6);
+eq('a Swiss apostrophe separator', X.extractMoneyValue("CHF 1'234.56"), 1234.56);
 eq('zero is a real value', X.extractMoneyValue('GBP 0.00'), 0);
 eq('a percentage is not an amount', X.extractMoneyTokens('Tax 8.5% 2.95').map(t => t.value), [2.95]);
 eq('ids and dates are not amounts', X.extractMoneyTokens('INV-2048 2026-03-14 #4471'), []);
@@ -256,6 +270,8 @@ eq('EU dot order is day-first', X.extractIsoDate('14.03.2026'), '2026-03-14');
 eq('month-first slash', X.extractIsoDate('03/14/2026'), '2026-03-14');
 eq('day-first slash when unambiguous', X.extractIsoDate('14/03/2026'), '2026-03-14');
 eq('an ambiguous slash date is not guessed', X.extractIsoDate('03/04/2026'), null);
+eq('a USD document resolves an ambiguous date month-first', X.extractIsoDate('03/04/2026', { locale: 'US' }), '2026-03-04');
+eq('a EUR document resolves an ambiguous date day-first', X.extractIsoDate('03/04/2026', { locale: 'EU' }), '2026-04-03');
 eq('a date without separators', X.extractIsoDate('20260314'), '2026-03-14');
 
 console.log('\nlabel-free candidates (value shapes)');
@@ -283,6 +299,59 @@ eq('a tax label takes the amount, not the rate', euc('tax').value, 234.56);
 eq('a German total label is recognized', euc('total').value, 1469.12);
 eq('a German date label is recognized', euc('invoice_date').value, '2026-03-14');
 
+console.log('\nlabel-above-value, decoys and localized labels');
+const above = ['HARBORLINE FREIGHT', '220 Pier Avenue, Tacoma WA 98402', 'INVOICE',
+  'Invoice No.', 'INV-3310', 'Invoice Date', '2026-04-02', 'Subtotal', '1,050.00',
+  'Sales Tax', '84.00', 'TOTAL', '$1,134.00'].join('\n');
+const aboveC = X.extractOcrCandidates(above, schema);
+const ac = f => aboveC.find(c => c.field === f) || {};
+eq('a label-above-value id is found on the next line', ac('invoice_number').value, 'INV-3310');
+eq('a label-above-value date is found on the next line', ac('invoice_date').value, '2026-04-02');
+eq('a label-above-value subtotal is found on the next line', ac('subtotal').value, 1050);
+eq('a label-above-value total is found on the next line', ac('total').value, 1134);
+eq('the vendor is still the header, not the title', ac('vendor').value, 'HARBORLINE FREIGHT');
+check('a bare label is recognized', X.extractLabelLike('TOTAL') && !X.extractLabelLike('$1,134.00'));
+
+const decoy = ['WESTGATE OFFICE SUPPLY', '19 Commerce Drive, Reno NV 89502',
+  'Previous balance 2,400.00', 'Amount paid 1,000.00', 'Subtotal 1,248.00',
+  'Sales Tax 99.84', 'TOTAL $1,347.84'].join('\n');
+const decoyC = X.extractOcrCandidates(decoy, schema);
+const dc = f => decoyC.find(c => c.field === f) || {};
+eq('a previous balance does not become the total', dc('total').value, 1347.84);
+eq('an amount paid does not become the total', dc('total').value !== 1000, true);
+eq('the real subtotal survives the decoys', dc('subtotal').value, 1248);
+
+const french = ['ATELIER DU NORD', '12 Rue des Fleurs, 75011 Paris', 'FACTURE',
+  'Facture No. FN-2026-031', 'Date facture 14/03/2026', 'Sous-total 1234,56',
+  'TVA 20% 246,91', 'Total TTC 1481,47 EUR'].join('\n');
+const fr = f => (X.extractOcrCandidates(french, schema).find(c => c.field === f) || {});
+eq('French invoice labels ground the id', fr('invoice_number').value, 'FN-2026-031');
+eq('French labels ground a four-digit EU subtotal', fr('subtotal').value, 1234.56);
+eq('French labels ground the total', fr('total').value, 1481.47);
+eq('the EUR marker resolves the French date day-first', fr('invoice_date').value, '2026-03-14');
+eq('currency supplies the date locale', X.extractLocaleHint('Total USD 1.00'), 'US');
+eq('EU currency supplies the EU locale', X.extractLocaleHint('Total EUR 1.00'), 'EU');
+
+const credit = ['RIVERBEND BOOKS', 'Credit Note No. CN-3100', 'Date 2026-04-15',
+  'Subtotal USD 120.00-', 'Sales Tax USD 9.60-', 'TOTAL USD 129.60'].join('\n');
+const creditC = X.extractOcrCandidates(credit, schema);
+const cc = f => creditC.find(c => c.field === f) || {};
+eq('trailing-minus subtotal and tax stay negative', [cc('subtotal').value, cc('tax').value], [-120, -9.6]);
+eq('a lost total sign is restored from subtotal + tax', cc('total').value, -129.6);
+check('the inferred sign records why it changed', /sign inferred/.test(cc('total').source || ''), cc('total').source);
+
+console.log('\nextractCoerce / extractFieldReport');
+const pruned = X.extractCoerce({ total: 108, type: ['array'], vendor: 'Acme' }, schema);
+check('unknown schema fragments are pruned', !('type' in pruned), JSON.stringify(pruned));
+const reportExpected = { vendor: 'Acme Supply', invoice_date: '2024-01-05', total: 112.32,
+  line_items: [{ description: 'Widget', quantity: 2 }] };
+const report = X.extractFieldReport({ ...validDraft, total: 999 }, reportExpected);
+check('the field report flags only the wrong leaf',
+  report.filter(f => !f.ok).map(f => f.path).join(',') === 'total', JSON.stringify(report));
+eq('the field report covers every expected leaf', report.length, X.extractLeafEntries(reportExpected).length);
+check('numeric leaf matching has half-cent tolerance',
+  X.extractLeafMatches(112.3201, 112.32) && !X.extractLeafMatches(112.33, 112.32));
+
 console.log('\nextractEvidenceVerdict (deterministic approval)');
 const ev = X.extractEvidenceVerdict({ draft: validDraft, schema, checks: [], candidates: cands,
   grounding: [], ocrConfidence: 93 });
@@ -299,6 +368,13 @@ eq('low OCR confidence blocks approval', X.extractEvidenceVerdict({ draft: valid
   schema, checks: [], candidates: cands, grounding: [], ocrConfidence: 20 }).ok, false);
 eq('grounding coverage below 80% blocks approval', X.extractEvidenceVerdict({ draft: validDraft,
   schema, checks: [], candidates: [{ field: 'total', confidence: 'high' }], grounding: [], ocrConfidence: 93 }).ok, false);
+const allHigh = schema.required.map(f => ({ field: f, confidence: 'high' }));
+eq('the OCR confidence gate is configurable', X.extractEvidenceVerdict({ draft: validDraft, schema, checks: [],
+  candidates: allHigh, grounding: [], ocrConfidence: 45, minConfidence: 40 }).ok, true);
+eq('a higher confidence gate still blocks it', X.extractEvidenceVerdict({ draft: validDraft, schema, checks: [],
+  candidates: allHigh, grounding: [], ocrConfidence: 45, minConfidence: 50 }).ok, false);
+eq('the coverage gate is configurable', X.extractEvidenceVerdict({ draft: validDraft, schema, checks: [],
+  candidates: [{ field: 'total', confidence: 'high' }], grounding: [], ocrConfidence: 93, minCoverage: 0.1 }).ok, true);
 eq('an empty draft never verifies', X.extractEvidenceVerdict({ draft: null, schema, checks: [], candidates: [],
   grounding: [], ocrConfidence: 93 }).code, 'no-draft');
 

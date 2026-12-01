@@ -8,3 +8,6 @@ __pycache__/
 
 # Generated test artifacts (fixture images, model output dumps)
 tools/out/
+
+# Tesseract language data downloaded by the replay tool
+*.traineddata
