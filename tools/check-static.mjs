@@ -285,7 +285,7 @@ if (EX) {
   check('the extraction corpus manifest is committed', fs.existsSync(manifestPath));
   if (fs.existsSync(manifestPath)) {
     const man = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    check('the corpus has at least 20 documents', man.documents.length >= 20, String(man.documents.length));
+    check('the corpus has at least 40 documents', man.documents.length >= 40, String(man.documents.length));
     check('the corpus has at least 3 label-free documents',
       man.documents.filter(d => d.label_free).length >= 3, String(man.documents.filter(d => d.label_free).length));
     check('the corpus includes a degraded scan', man.documents.some(d => d.degraded));

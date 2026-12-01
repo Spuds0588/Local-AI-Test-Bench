@@ -1206,11 +1206,17 @@ tide tables still matter to the handful of boats that moor at the quay.
     function extractGrounding(draft, ocrText, schema, options) {
       const out = [];
       const locale = options && options.locale;
+      // A value a high-confidence candidate produced came from a printed label
+      // or value shape, even when its printed form differs from the canonical
+      // one (an inferred subtotal, a normalized date, a rounded amount).
+      const derived = new Set((options && Array.isArray(options.candidates) ? options.candidates : [])
+        .filter(c => c && c.confidence === 'high' && c.field).map(c => c.field));
       const ocr = String(ocrText || '').toLowerCase();
       const ocrDigits = ocr.replace(/[^0-9]/g, '');
       const ocrCompact = ocr.replace(/[^a-z0-9]/g, '');
       const walk = (value, s, path) => {
         if (!s || value === undefined || value === null) return;
+        if (path && derived.has(path)) return;
         if (Array.isArray(value)) { value.forEach((v, i) => walk(v, s.items || {}, `${path}[${i}]`)); return; }
         if (typeof value === 'object') {
           Object.entries(s.properties || {}).forEach(([k, sub]) => walk(value[k], sub, path ? `${path}.${k}` : k));
@@ -1244,21 +1250,23 @@ tide tables still matter to the handful of boats that moor at the quay.
        candidate keeps its OCR line as evidence. */
     const EXTRACT_FIELD_ALIASES = {
       vendor:         ['vendor', 'seller', 'merchant', 'supplier', 'billed by', 'from', 'lieferant',
-                       'fournisseur', 'vendeur'],
+                       'fournisseur', 'vendeur', 'vendedor', 'fornitore', 'leverancier'],
       invoice_number: ['invoice no', 'invoice number', 'invoice #', 'receipt no', 'receipt number',
                        'receipt #', 'document no', 'document number', 'reference no', 'bill no',
                        'credit note no', 'rechnungs-nr', 'rechnungsnr', 'rechnungsnummer',
                        'facture no', 'facture n°', 'facture n', 'n° facture',
-                       'invoice', 'receipt', 'bill', 'facture'],
+                       'factura no', 'fattura no', 'factuur no',
+                       'invoice', 'receipt', 'bill', 'facture', 'factura', 'fattura', 'factuur'],
       invoice_date:   ['invoice date', 'issue date', 'date of issue', 'date issued', 'receipt date',
-                       'bill date', 'rechnungsdatum', 'belegdatum', 'date facture', 'dated', 'date'],
+                       'bill date', 'rechnungsdatum', 'belegdatum', 'date facture', 'fecha', 'datum',
+                       'data', 'dated', 'date'],
       subtotal:       ['subtotal', 'sub total', 'sub-total', 'net total', 'goods total', 'net amount',
-                       'zwischensumme', 'netto', 'sous-total', 'sous total'],
+                       'zwischensumme', 'netto', 'sous-total', 'sous total', 'subtotaal', 'imponibile'],
       tax:            ['sales tax', 'tax amount', 'tax', 'vat', 'gst', 'hst', 'mwst',
-                       'mehrwertsteuer', 'ust', 'tva'],
+                       'mehrwertsteuer', 'ust', 'tva', 'iva', 'btw'],
       total:          ['total due', 'amount due', 'balance due', 'grand total', 'invoice total',
                        'total amount', 'total credit', 'gesamtbetrag', 'gesamt', 'summe',
-                       'total ttc', 'montant total', 'total', 'amount'],
+                       'total ttc', 'montant total', 'totale', 'totaal', 'total', 'amount'],
       currency:       ['currency', 'waehrung', 'devise'],
     };
 
@@ -1356,7 +1364,7 @@ tide tables still matter to the handful of boats that moor at the quay.
       if (/^-\s*/.test(s)) { neg = true; s = s.replace(/^-\s*/, ''); }
       // Some ledgers print a credit as a trailing minus: 120.00-
       if (/-\s*$/.test(s)) { neg = true; s = s.replace(/-\s*$/, ''); }
-      s = s.replace(/[$€£¥]|\b(?:USD|EUR|GBP|CHF)\b/gi, '').replace(/['’\s]/g, '');
+      s = s.replace(/[$€£¥]|\b(?:USD|EUR|GBP|CHF|CAD)\b/gi, '').replace(/['’\s]/g, '');
       if (!s) return null;
       const lastDot = s.lastIndexOf('.');
       const lastComma = s.lastIndexOf(',');
@@ -1376,7 +1384,9 @@ tide tables still matter to the handful of boats that moor at the quay.
        numbers, quantities and percentages (8.5%) out. */
     function extractMoneyTokens(text) {
       const s = String(text == null ? '' : text);
-      const re = /[-−(]?\s?(?:[$€£¥]|\b(?:USD|EUR|GBP|CHF)\b)?\s?\d+(?:[.,'’]\d{3})*(?:[.,]\d{2})?(?:\)|-)?/gi;
+      // A space is a legal thousands separator (1 234,56), so it is part of
+      // the number rather than the boundary the other formats rely on.
+      const re = /[-−(]?\s?(?:[$€£¥]|\b(?:USD|EUR|GBP|CHF|CAD)\b)?\s?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d{2})?|\d+(?:[.,'’]\d{3})*(?:[.,]\d{2})?)(?:\)|-)?/gi;
       const out = [];
       let m;
       while ((m = re.exec(s))) {
@@ -1389,7 +1399,7 @@ tide tables still matter to the handful of boats that moor at the quay.
         const before = s[start - 1] || '';
         const after = s[end] || '';
         if (/[0-9A-Za-z]/.test(before) || /[0-9A-Za-z%]/.test(after)) continue;
-        const hasCurrency = /[$€£¥]|\b(?:USD|EUR|GBP|CHF)\b/i.test(raw);
+        const hasCurrency = /[$€£¥]|\b(?:USD|EUR|GBP|CHF|CAD)\b/i.test(raw);
         if (!hasCurrency && !/[.,]\d{2}\)?-?$/.test(raw)) continue;
         const value = extractMoneyValue(raw);
         if (value != null) out.push({ value, raw, index: m.index });
@@ -1470,9 +1480,41 @@ tide tables still matter to the handful of boats that moor at the quay.
       return null;
     }
 
+    /* A printed line-item table: description, quantity, rate, amount. A
+       wrapped description continues the previous row; a totals label ends the
+       table. Only a row with its own money columns becomes an item, so a
+       subtotal line can never be read as one. */
+    function extractTableItems(lines) {
+      const list = Array.isArray(lines) ? lines : [];
+      const head = list.findIndex(line => /\b(?:desc(?:ription)?|item|article)\b/i.test(line) &&
+        /\b(?:qty|quantity)\b/i.test(line) && /\b(?:amount|price|total)\b/i.test(line));
+      if (head < 0) return [];
+      const items = [];
+      for (let i = head + 1; i < list.length; i++) {
+        const line = list[i];
+        if (!line || extractLabelLike(line)) break;
+        const nums = extractMoneyTokens(line);
+        if (nums.length >= 2) {
+          const rate = nums[nums.length - 2];
+          const amount = nums[nums.length - 1].value;
+          const before = line.slice(0, rate.index);
+          const q = before.match(/(?:^|\s)(\d{1,3})\s*$/);
+          const description = before.replace(/\s*\d{1,3}\s*$/, '').trim();
+          if (!description) continue;
+          items.push({ description, quantity: q ? Number(q[1]) : 1, amount });
+          continue;
+        }
+        const prev = items[items.length - 1];
+        if (prev && !/\d/.test(line) && line.split(/\s+/).filter(Boolean).length <= 4) {
+          prev.description = `${prev.description} ${line}`.replace(/\s+/g, ' ').trim();
+        }
+      }
+      return items;
+    }
+
     function extractIdFromLine(line) {
       const s = String(line == null ? '' : line);
-      const re = /(?:^|\s)(#\d{3,}|[A-Z]{1,6}[-/]\d{2,}[A-Z0-9-]*)\b/g;
+      const re = /(?:^|\s)(#\d{3,}|[A-Z]{1,6}[-/]\d{2,}(?:[-/][A-Z0-9]+)*)\b/g;
       let m;
       while ((m = re.exec(s))) {
         const tok = m[1].replace(/[.,;:]+$/, '');
@@ -1487,6 +1529,7 @@ tide tables still matter to the handful of boats that moor at the quay.
       if (/€|\bEUR\b/i.test(s)) return 'EUR';
       if (/£|\bGBP\b/i.test(s)) return 'GBP';
       if (/\bCHF\b/i.test(s)) return 'CHF';
+      if (/\bCAD\b|C\$/.test(s)) return 'CAD';
       if (/\$|\bUSD\b/i.test(s)) return 'USD';
       return null;
     }
@@ -1496,7 +1539,25 @@ tide tables still matter to the handful of boats that moor at the quay.
        no guess (extractIsoDate returns null). */
     function extractLocaleHint(text) {
       const cur = extractCurrency(text);
-      return cur === 'USD' ? 'US' : (cur ? 'EU' : null);
+      return cur === 'USD' || cur === 'CAD' ? 'US' : (cur ? 'EU' : null);
+    }
+
+    /* A degraded scan frames the header in box artefacts: "| IRONWOOD
+       ELECTRIC oo |". Decorative edges are not part of the name, and a one- or
+       two-letter lowercase fragment trailing an all-caps line is scan debris
+       rather than a word. Dots stay, so "Marigold Paper Co." is intact. */
+    function extractHeaderClean(line) {
+      let s = String(line == null ? '' : line).replace(/\s+/g, ' ').trim();
+      s = s.replace(/^[|~_=*"'“”‘’•·¦\s]+/, '')
+           .replace(/[|~_=*"'“”‘’•·¦\s]+$/, '')
+           .replace(/(?:\s*[|~¦]\s*[A-Za-z]{0,2})+\s*$/, '')
+           .trim();
+      const tokens = s.split(' ').filter(Boolean);
+      while (tokens.length >= 2 && /^[a-z]{1,2}[.,]?$/.test(tokens[tokens.length - 1]) &&
+             tokens.slice(0, -1).some(t => /[A-Z]{2}/.test(t))) {
+        tokens.pop();
+      }
+      return tokens.join(' ').trim();
     }
 
     /* The vendor is whatever leads the page and is not a title, an address, a
@@ -1513,8 +1574,7 @@ tide tables still matter to the handful of boats that moor at the quay.
         if (extractIsoDate(line)) continue;
         if (extractMoneyTokens(line).length) continue;
         if (extractIdFromLine(line)) continue;
-        // A degraded scan trails box artefacts: "RIDGELINE PLUMBING | a |".
-        const clean = line.replace(/\s*[|~]+\s*[A-Za-z]?\s*[|~]*\s*$/, '').trim();
+        const clean = extractHeaderClean(line);
         return clean.length >= 3 ? clean : line;
       }
       return null;
@@ -1534,7 +1594,7 @@ tide tables still matter to the handful of boats that moor at the quay.
       // 1. Printed labels are the strongest evidence. The locale comes from
       // the document's currency so an ambiguous 03/04/2026 has one reading.
       const currency = extractCurrency(ocrText);
-      const locale = currency === 'USD' ? 'US' : (currency ? 'EU' : null);
+      const locale = currency === 'USD' || currency === 'CAD' ? 'US' : (currency ? 'EU' : null);
       Object.keys(props).forEach(field => {
         const spec = props[field] || {};
         const kind = spec.type || (spec.properties ? 'object' : (spec.items ? 'array' : null));
@@ -1596,11 +1656,71 @@ tide tables still matter to the handful of boats that moor at the quay.
         if (cur) add('currency', cur, 'high', 'currency marker in the document');
       }
 
+      // A printed line-item table is structured evidence: description, quantity
+      // and amount are read from the row itself, with wrapped descriptions
+      // continued onto the row above.
+      if (!seen.has('line_items') && props.line_items) {
+        const items = extractTableItems(lines);
+        if (items.length) add('line_items', items, 'high', `${items.length} printed table row(s)`);
+      }
+
+      // A total whose decimal separator is lost can fail the money tokenizer
+      // entirely ("1.51280"). The arithmetic still proves it: the digits of
+      // subtotal + tax appear on a total-labelled line.
+      if (!seen.has('total') && props.total) {
+        const subC = out.find(c => c.field === 'subtotal');
+        const taxC = out.find(c => c.field === 'tax');
+        if (subC && taxC && typeof subC.value === 'number' && typeof taxC.value === 'number') {
+          const sum = Math.round((subC.value + taxC.value) * 100) / 100;
+          const cents = String(Math.round(Math.abs(sum) * 100));
+          const hit = lines.find(line => String(line).replace(/\D/g, '') === cents &&
+            EXTRACT_FIELD_ALIASES.total.some(a => extractLabelRest(line, [a])));
+          if (hit) add('total', sum, 'high', `${hit} (decimal separator recovered from subtotal + tax)`);
+        }
+      }
+
+      // A total and one component prove the other. Tax-exempt documents print
+      // no tax line and some documents print no subtotal; the missing value is
+      // then exact arithmetic from the two printed ones, not a guess.
+      let byField = Object.fromEntries(out.map(c => [c.field, c]));
+      const numberish = v => typeof v === 'number' && isFinite(v);
+      if (!byField.tax && byField.subtotal && byField.total &&
+          numberish(byField.subtotal.value) && numberish(byField.total.value)) {
+        const diff = Math.round((byField.total.value - byField.subtotal.value) * 100) / 100;
+        if (diff >= -0.02) {
+          add('tax', Math.max(0, diff), 'high',
+            `${byField.total.source} - ${byField.subtotal.source} (no tax line printed)`);
+          byField = Object.fromEntries(out.map(c => [c.field, c]));
+        }
+      }
+      if (!byField.subtotal && byField.tax && byField.total &&
+          numberish(byField.tax.value) && numberish(byField.total.value)) {
+        add('subtotal', Math.round((byField.total.value - byField.tax.value) * 100) / 100, 'high',
+          `${byField.total.source} - ${byField.tax.source} (no subtotal line printed)`);
+        byField = Object.fromEntries(out.map(c => [c.field, c]));
+      }
+
       // A trailing minus at the end of a line is a common OCR casualty. When
       // subtotal + tax = -total within a cent, the printed total is a credit
       // whose sign was lost; restore it from the document's own arithmetic.
-      const byField = Object.fromEntries(out.map(c => [c.field, c]));
       const sub = byField.subtotal, tax = byField.tax, total = byField.total;
+      // A thin decimal comma can vanish in OCR ("1.51280" for 1,512.80) or be
+      // read as a space. When subtotal + tax reproduces the printed total's
+      // digits with the point moved, the arithmetic proves the amount.
+      if (sub && tax && total &&
+          [sub.value, tax.value, total.value].every(v => typeof v === 'number' && isFinite(v)) &&
+          Math.sign(sub.value + tax.value) === Math.sign(total.value) &&
+          Math.abs(sub.value + tax.value - total.value) > 0.02) {
+        const sum = Math.round((sub.value + tax.value) * 100) / 100;
+        // Compare against the printed line, because the malformed token may
+        // already have been truncated ("1.51280" → 1.512 by the money regex).
+        const printed = String(total.source || '').replace(/\D/g, '');
+        const proven = String(Math.round(Math.abs(sum) * 100));
+        if (printed === proven) {
+          total.value = sum;
+          total.source = `${total.source} (decimal separator recovered from subtotal + tax)`;
+        }
+      }
       if (sub && tax && total &&
           [sub.value, tax.value, total.value].every(v => typeof v === 'number') &&
           Math.abs(sub.value + tax.value + total.value) <= 0.02 &&
@@ -4088,7 +4208,7 @@ tide tables still matter to the handful of boats that moor at the quay.
         if (draft != null) {
           const evidence = extractEvidenceVerdict({
             draft, schema: cfg.schema, checks, candidates,
-            grounding: extractGrounding(draft, ocr.text, cfg.schema, { locale: ocrLocale }),
+            grounding: extractGrounding(draft, ocr.text, cfg.schema, { locale: ocrLocale, candidates }),
             ocrConfidence: ocr.confidence,
           });
           say('\n── DETERMINISTIC VERDICT ───────────────');
@@ -4109,7 +4229,7 @@ tide tables still matter to the handful of boats that moor at the quay.
           if (stopped) throw new Error('stopped');
           passes = pass;
           say(`\n── PASS ${pass}/${cfg.maxPasses} · CHECKLIST AUDIT + PATCHES ───────────────`);
-          const grounding = extractGrounding(draft, ocr.text, cfg.schema, { locale: ocrLocale });
+          const grounding = extractGrounding(draft, ocr.text, cfg.schema, { locale: ocrLocale, candidates });
           const vr = await visionCall(extractVerifyPrompt({
             schemaText: cfg.schemaText, ocrText: ocr.text, draft, errors: checks, grounding, candidates,
             pass, maxPasses: cfg.maxPasses,
@@ -4143,7 +4263,7 @@ tide tables still matter to the handful of boats that moor at the quay.
 
           const passEvidence = extractEvidenceVerdict({
             draft, schema: cfg.schema, checks, candidates,
-            grounding: extractGrounding(draft, ocr.text, cfg.schema, { locale: ocrLocale }),
+            grounding: extractGrounding(draft, ocr.text, cfg.schema, { locale: ocrLocale, candidates }),
             ocrConfidence: ocr.confidence,
           });
           if (passEvidence.ok) {
@@ -4459,9 +4579,10 @@ tide tables still matter to the handful of boats that moor at the quay.
           const checks = extractValidate(draft, man.schema, extractMathRule('subtotal, tax, total'));
           const locale = extractLocaleHint(ocr.text);
           const evidence = extractEvidenceVerdict({ draft, schema: man.schema, checks, candidates,
-            grounding: extractGrounding(draft, ocr.text, man.schema, { locale }), ocrConfidence: ocr.confidence });
+            grounding: extractGrounding(draft, ocr.text, man.schema, { locale, candidates }), ocrConfidence: ocr.confidence });
           const score = extractScore(draft, doc.expected);
-          const lineItems = doc.line_items_expected ? extractScore(draft, doc.line_items_expected) : null;
+          const lineItems = doc.line_items_expected
+            ? extractScore({ line_items: draft.line_items }, { line_items: doc.line_items_expected }) : null;
           rows.push({ id: doc.id, note: doc.note, class: doc.class, split: doc.split,
             ocrConfidence: ocr.confidence, ocrOnly: score ? score.score : null,
             modelDraft: null, final: score ? score.score : null,

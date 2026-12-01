@@ -375,10 +375,387 @@
       "label_free": false,
       "note": "French labels and EU decimal comma",
       "split": "dev"
+    },
+    {
+      "class": "localized",
+      "degraded": false,
+      "expected": {
+        "currency": "EUR",
+        "invoice_date": "2026-03-14",
+        "invoice_number": "RE-2026-0042",
+        "subtotal": 1240.0,
+        "tax": 235.6,
+        "total": 1475.6,
+        "vendor": "Nordlicht Werkstatt"
+      },
+      "file": "21-eu-german.png",
+      "id": "21-eu-german",
+      "label_free": false,
+      "note": "German labels, EUR, dot-separated date and EU decimal comma",
+      "split": "heldout"
+    },
+    {
+      "class": "localized",
+      "degraded": false,
+      "expected": {
+        "currency": "GBP",
+        "invoice_date": "2026-03-14",
+        "invoice_number": "BR-7781",
+        "subtotal": 840.0,
+        "tax": 168.0,
+        "total": 1008.0,
+        "vendor": "Bramble & Co."
+      },
+      "file": "22-uk-vat.png",
+      "id": "22-uk-vat",
+      "label_free": false,
+      "note": "GBP invoice with a VAT label and a thousands separator",
+      "split": "heldout"
+    },
+    {
+      "class": "credit",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-05-09",
+        "invoice_number": "CN-2044",
+        "subtotal": -120.0,
+        "tax": -9.6,
+        "total": -129.6,
+        "vendor": "Copperline Studio"
+      },
+      "file": "23-credit-parens.png",
+      "id": "23-credit-parens",
+      "label_free": false,
+      "note": "credit note with parenthesized negative amounts and a month-name date",
+      "split": "heldout"
+    },
+    {
+      "class": "long-vendor",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-06-01",
+        "invoice_number": "AB/2026/0042",
+        "subtotal": 3200.0,
+        "tax": 256.0,
+        "total": 3456.0,
+        "vendor": "Blackthorn & Reed Consulting Group"
+      },
+      "file": "24-long-vendor.png",
+      "id": "24-long-vendor",
+      "label_free": false,
+      "note": "long vendor name and a slash-heavy invoice number",
+      "split": "heldout"
+    },
+    {
+      "class": "inferred-tax",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-04-22",
+        "invoice_number": "WC-1180",
+        "subtotal": 480.0,
+        "tax": 0.0,
+        "total": 480.0,
+        "vendor": "Willow Creek Therapy"
+      },
+      "file": "25-tax-exempt.png",
+      "id": "25-tax-exempt",
+      "label_free": false,
+      "note": "a tax-exempt invoice prints no tax line; tax must be 0 by arithmetic",
+      "split": "heldout"
+    },
+    {
+      "class": "degraded",
+      "degraded": true,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-02-17",
+        "invoice_number": "GP-6620",
+        "subtotal": 320.0,
+        "tax": 25.6,
+        "total": 345.6,
+        "vendor": "Granite Peak Outfitters"
+      },
+      "file": "26-degraded-strong.png",
+      "id": "26-degraded-strong",
+      "label_free": false,
+      "note": "DEGRADED: 2.2 deg skew, 0.55 contrast, heavier blur and speckle",
+      "split": "heldout"
+    },
+    {
+      "class": "long-vendor",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-03-09",
+        "invoice_number": "MP-7788",
+        "subtotal": 96.0,
+        "tax": 7.68,
+        "total": 103.68,
+        "vendor": "Marigold Paper Co."
+      },
+      "file": "27-month-date.png",
+      "id": "27-month-date",
+      "label_free": false,
+      "note": "month-name date, an Invoice # label and a vendor ending in Co.",
+      "split": "heldout"
+    },
+    {
+      "class": "localized",
+      "degraded": false,
+      "expected": {
+        "currency": "CAD",
+        "invoice_date": "2026-02-11",
+        "invoice_number": "MR-3310",
+        "subtotal": 200.0,
+        "tax": 26.0,
+        "total": 226.0,
+        "vendor": "Maple Ridge Supply"
+      },
+      "file": "28-canadian-hst.png",
+      "id": "28-canadian-hst",
+      "label_free": false,
+      "note": "Canadian invoice with an HST label and a CAD marker",
+      "split": "heldout"
+    },
+    {
+      "class": "label-above",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-08-30",
+        "invoice_number": "HH-5512",
+        "subtotal": 144.0,
+        "tax": 11.52,
+        "total": 155.52,
+        "vendor": "Harbor & Hearth"
+      },
+      "file": "29-total-below.png",
+      "id": "29-total-below",
+      "label_free": false,
+      "note": "the TOTAL DUE label sits above its amount",
+      "split": "heldout"
+    },
+    {
+      "class": "inferred-subtotal",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-09-15",
+        "invoice_number": "NL-8810",
+        "subtotal": 860.0,
+        "tax": 68.8,
+        "total": 928.8,
+        "vendor": "Northgate Lock & Safe"
+      },
+      "file": "30-inferred-subtotal.png",
+      "id": "30-inferred-subtotal",
+      "label_free": false,
+      "note": "no subtotal line; Amount Due and Tax prove the subtotal",
+      "split": "heldout"
+    },
+    {
+      "class": "localized",
+      "degraded": false,
+      "expected": {
+        "currency": "EUR",
+        "invoice_date": "2026-03-14",
+        "invoice_number": "FV-2026-118",
+        "subtotal": 950.0,
+        "tax": 199.5,
+        "total": 1149.5,
+        "vendor": "Casa Verde Suministros"
+      },
+      "file": "31-spanish-labels.png",
+      "id": "31-spanish-labels",
+      "label_free": false,
+      "note": "Spanish invoice labels; value shapes must carry the fields the aliases do not know",
+      "split": "heldout"
+    },
+    {
+      "class": "localized",
+      "degraded": false,
+      "expected": {
+        "currency": "EUR",
+        "invoice_date": "2026-03-14",
+        "invoice_number": "FT-2026-077",
+        "subtotal": 1240.0,
+        "tax": 272.8,
+        "total": 1512.8,
+        "vendor": "Forno Vecchio Srl"
+      },
+      "file": "32-italian-labels.png",
+      "id": "32-italian-labels",
+      "label_free": false,
+      "note": "Italian labels with an unlabelled subtotal, proven by the amount triple",
+      "split": "heldout"
+    },
+    {
+      "class": "localized",
+      "degraded": false,
+      "expected": {
+        "currency": "EUR",
+        "invoice_date": "2026-03-14",
+        "invoice_number": "FK-2026-330",
+        "subtotal": 680.0,
+        "tax": 142.8,
+        "total": 822.8,
+        "vendor": "Vaandrager Techniek"
+      },
+      "file": "33-dutch-labels.png",
+      "id": "33-dutch-labels",
+      "label_free": false,
+      "note": "Dutch labels; the amount triple proves the subtotal and tax",
+      "split": "heldout"
+    },
+    {
+      "class": "labelled",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-11-02",
+        "invoice_number": "KD-8004",
+        "subtotal": 1500.0,
+        "tax": 120.0,
+        "total": 1620.0,
+        "vendor": "Kestrel Design Works"
+      },
+      "file": "34-amount-due-code.png",
+      "id": "34-amount-due-code",
+      "label_free": false,
+      "note": "Amount Due label with an ISO currency code before the amount",
+      "split": "heldout"
+    },
+    {
+      "class": "table",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-07-21",
+        "invoice_number": "FO-3301",
+        "subtotal": 130.0,
+        "tax": 10.4,
+        "total": 140.4,
+        "vendor": "Ferrous & Oak"
+      },
+      "file": "35-table-item-header.png",
+      "id": "35-table-item-header",
+      "label_free": false,
+      "line_items_expected": [
+        {
+          "amount": 60.0,
+          "description": "Oak shelf",
+          "quantity": 2
+        },
+        {
+          "amount": 45.0,
+          "description": "Brass hooks",
+          "quantity": 3
+        },
+        {
+          "amount": 25.0,
+          "description": "Wood oil",
+          "quantity": 1
+        }
+      ],
+      "note": "line-item table with an ITEM/PRICE/TOTAL header instead of DESCRIPTION/RATE/AMOUNT",
+      "split": "heldout"
+    },
+    {
+      "class": "labelled",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-07-21",
+        "invoice_number": "CK-7710",
+        "subtotal": 250.0,
+        "tax": 20.0,
+        "total": 270.0,
+        "vendor": "Copper Kettle Cafe"
+      },
+      "file": "36-date-ymd-slash.png",
+      "id": "36-date-ymd-slash",
+      "label_free": false,
+      "note": "year-first slash date and a cafe receipt layout",
+      "split": "heldout"
+    },
+    {
+      "class": "localized",
+      "degraded": false,
+      "expected": {
+        "currency": "EUR",
+        "invoice_date": "2026-03-14",
+        "invoice_number": "MC-2026-088",
+        "subtotal": 1234.56,
+        "tax": 246.91,
+        "total": 1481.47,
+        "vendor": "Maison Clairval"
+      },
+      "file": "37-french-space-thousands.png",
+      "id": "37-french-space-thousands",
+      "label_free": false,
+      "note": "French labels with a space as the thousands separator",
+      "split": "heldout"
+    },
+    {
+      "class": "degraded",
+      "degraded": true,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-10-03",
+        "invoice_number": "SB-9042",
+        "subtotal": 640.0,
+        "tax": 51.2,
+        "total": 691.2,
+        "vendor": "Silver Birch Studio"
+      },
+      "file": "38-degraded-third.png",
+      "id": "38-degraded-third",
+      "label_free": false,
+      "note": "DEGRADED: opposite skew, low contrast and blur with a fresh seed",
+      "split": "heldout"
+    },
+    {
+      "class": "labelled",
+      "degraded": false,
+      "expected": {
+        "currency": "USD",
+        "invoice_date": "2026-09-03",
+        "invoice_number": "RO-1204",
+        "subtotal": 2480.0,
+        "tax": 198.4,
+        "total": 2678.4,
+        "vendor": "Ridgeline Outdoor Co."
+      },
+      "file": "39-us-plain-2.png",
+      "id": "39-us-plain-2",
+      "label_free": false,
+      "note": "four-digit US amount, full month-name date and a Co. vendor",
+      "split": "heldout"
+    },
+    {
+      "class": "localized",
+      "degraded": false,
+      "expected": {
+        "currency": "GBP",
+        "invoice_date": "2026-09-03",
+        "invoice_number": "TT-4471",
+        "subtotal": 1250.0,
+        "tax": 250.0,
+        "total": 1500.0,
+        "vendor": "Thistle & Twine"
+      },
+      "file": "40-uk-ambiguous.png",
+      "id": "40-uk-ambiguous",
+      "label_free": false,
+      "note": "GBP resolves an otherwise ambiguous day-first slash date",
+      "split": "heldout"
     }
   ],
   "generatedBy": "tools/gen-extraction-corpus.py",
-  "name": "extraction-accuracy-v2",
+  "name": "extraction-accuracy-v4",
   "schema": {
     "properties": {
       "currency": {
@@ -436,5 +813,5 @@
     ],
     "type": "object"
   },
-  "version": 2
+  "version": 4
 }

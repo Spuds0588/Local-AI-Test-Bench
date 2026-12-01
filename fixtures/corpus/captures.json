@@ -1,6 +1,6 @@
 {
   "engine": "tesseract.js@5.1.1",
-  "capturedAt": "2026-12-01T14:48:51.288Z",
+  "capturedAt": "2026-12-01T16:59:36.877Z",
   "documents": {
     "01-hardware-labeled": {
       "text": "HARBOR VIEW HARDWARE\n\n1204 Dock Street, Bellingham, WA 98225\n\n(360) 555-0142\n\nINVOICE\n\nInvoice No. INV-2048\n\nInvoice Date 2026-03-14\n\nBILL TO\n\nR. Alvarez, 88 Cedar Lane, Ferndale WA\n\nDESCRIPTION Qrty RATE AMOUNT\nCordless drill 18V 1 129.00 129.00\nWood screws 2 in box 2 42.50 85.00\nSanding discs 5in 10 18.40 184.00\nShop rag pack 3 58.50 175.50\nHex bit set 1 37.00 37.00\nWork light LED 5 127.50 637.50\nSUBTOTAL 1,248.00\nSALES TAX 8.0% 99.84\nTOTAL $1,347.84",
@@ -101,6 +101,106 @@
       "text": "ATELIER DU NORD\n\n12 Rue des Fleurs, 75011 Paris\n\nFACTURE\n\nFacture No. FN-2026-031\n\nDate facture 14/03/2026\n\nSous-total 1234,56\n\nTVA 20% 246,91\n\nTotal TTC 1481,47 EUR",
       "confidence": 91,
       "words": 25
+    },
+    "21-eu-german": {
+      "text": "NORDLICHT WERKSTATT\n\nHafenstrasse 12, 20457 Hamburg\n\nRECHNUNG\n\nRechnungs-Nr. RE-2026-0042\n\nRechnungsdatum 14.03.2026\n\nZwischensumme 1.240,00\n\nMwSt 19% 235,60\nGesamtbetrag 1.475,60 EUR",
+      "confidence": 89,
+      "words": 19
+    },
+    "22-uk-vat": {
+      "text": "BRAMBLE & CO.\n\n4 Kestrel Yard, Bristol BS1 4RN\n\nINVOICE\n\nInvoice No. BR-7781\n\nInvoice Date 14/03/2026\n\nSubtotal 840.00\n\nVAT 20% 168.00\nTOTAL GBP 1,008.00",
+      "confidence": 93,
+      "words": 24
+    },
+    "23-credit-parens": {
+      "text": "COPPERLINE STUDIO\n\n88 Kiln Road, Asheville NC 28801\n\nCREDIT NOTE\n\nCredit Note No. CN-2044\n\nDate May 9, 2026\n\nSubtotal (120.00)\nSales Tax (9.60)\nTOTAL CREDIT ($129.60)",
+      "confidence": 89,
+      "words": 26
+    },
+    "24-long-vendor": {
+      "text": "BLACKTHORN & REED CONSULTING GROUP\n\n700 Market Street, Philadelphia PA 19106\n\nINVOICE\n\nInvoice No. AB/2026/0042\n\nInvoice Date 2026-06-01\n\nSubtotal 3,200.00\nTax 8% 256.00\nTOTAL $3,456.00",
+      "confidence": 93,
+      "words": 25
+    },
+    "25-tax-exempt": {
+      "text": "WILLOW CREEK THERAPY\n\n9 Brookside Way, Boise ID 83702\n\nINVOICE\n\nInvoice No. WC-1180\n\nInvoice Date 2026-04-22\n\nSubtotal 480.00\nTOTAL $480.00",
+      "confidence": 94,
+      "words": 20
+    },
+    "26-degraded-strong": {
+      "text": "GRANITE PEAK OUTFITTERS a\n41 summit Road, Missoula MT 59802 Co\n- INVOICE | oo |\nInvoice No. GP-6620\n\"Invoice Date 2026-02-17 BE\nSubtotal : = 320.00\n. Tax 8% . a 25.60\n~~ TOTAL | $345.60",
+      "confidence": 62,
+      "words": 37
+    },
+    "27-month-date": {
+      "text": "MARIGOLD PAPER CO.\n\n22 Press Lane, Portland OR 97209\n\nINVOICE\n\nInvoice # MP-7788\n\nDate March 9, 2026\n\nSubtotal 96.00\nTax 8% 7.68\nTOTAL $103.68",
+      "confidence": 94,
+      "words": 24
+    },
+    "28-canadian-hst": {
+      "text": "MAPLE RIDGE SUPPLY\n\n150 Cedarbrae Avenue, Ottawa ON K1T 2W4\n\nINVOICE\n\nInvoice No. MR-3310\n\nInvoice Date 2026-02-11\n\nSubtotal 200.00\n\nHST 13% 26.00\nTOTAL CAD 226.00",
+      "confidence": 94,
+      "words": 25
+    },
+    "29-total-below": {
+      "text": "HARBOR & HEARTH\n5 Lantern Court, Newport Rl 02840\nINVOICE\nInvoice No. HH-5512\nInvoice Date 2026-08-30\nSubtotal 144.00\nTax 8% 11.52\nTOTAL DUE\n$155.52",
+      "confidence": 91,
+      "words": 24
+    },
+    "30-inferred-subtotal": {
+      "text": "NORTHGATE LOCK & SAFE\n\n63 Ironworks Avenue, Duluth MN 55802\n\nINVOICE\n\nInvoice No. NL-8810\n\nInvoice Date 2026-09-15\n\nTax 8% 68.80\nAmount Due $928.80",
+      "confidence": 94,
+      "words": 23
+    },
+    "31-spanish-labels": {
+      "text": "CASA VERDE SUMINISTROS\n\nCalle Mayor 18, 28013 Madrid\n\nFACTURA\n\nFactura No. FV-2026-118\n\nFecha 14/03/2026\n\nSubtotal 950,00\n\nIVA 21% 199,50\n\nTotal 1.149,50 EUR",
+      "confidence": 93,
+      "words": 22
+    },
+    "32-italian-labels": {
+      "text": "FORNO VECCHIO SRL\n\nVia Garibaldi 7, 20121 Milano\n\nFATTURA\n\nFattura No. FT-2026-077\n\nData 14/03/2026\n\nImponibile 1.240,00\n\nIVA 22% 272,80\n\nTotale 1.51280 EUR",
+      "confidence": 90,
+      "words": 22
+    },
+    "33-dutch-labels": {
+      "text": "VAANDRAGER TECHNIEK\n\nVeerstraat 90, 3011 Amsterdam\n\nFACTUUR\n\nFactuur No. FK-2026-330\n\nDatum 14/03/2026\n\nSubtotaal 680,00\n\nBTW 21% 142,80\nTotaal 822 80 EUR",
+      "confidence": 89,
+      "words": 21
+    },
+    "34-amount-due-code": {
+      "text": "KESTREL DESIGN WORKS\n\n19 Beacon Court, Denver CO 80202\n\nINVOICE\n\nInvoice No. KD-8004\n\nInvoice Date 2026-11-02\n\nSubtotal 1,500.00\n\nTax 8% 120.00\nAMOUNT DUE USD 1,620.00",
+      "confidence": 94,
+      "words": 25
+    },
+    "35-table-item-header": {
+      "text": "FERROUS & OAK\n\n61 Foundry Lane, Pittsburgh PA 15222\n\nINVOICE\n\nInvoice No. FO-3301\n\nInvoice Date 2026-07-21\n\nITEM QTY PRICE TOTAL\nOak shelf 2 30.00 60.00\nBrass hooks 3 15.00 45.00\nWood oil 1 25.00 25.00\nSubtotal 130.00\nTax 8% 10.40\nTOTAL $140.40",
+      "confidence": 94,
+      "words": 42
+    },
+    "36-date-ymd-slash": {
+      "text": "COPPER KETTLE CAFE\n\n8 Market Row, Savannah GA 31401\n\nINVOICE\n\nInvoice No. CK-7710\n\nInvoice Date 2026/07/21\n\nSubtotal 250.00\nTax 8% 20.00\nTOTAL $270.00",
+      "confidence": 90,
+      "words": 23
+    },
+    "37-french-space-thousands": {
+      "text": "MAISON CLAIRVAL\n\n5 Rue du Bac, 75007 Paris\n\nFACTURE\n\nFacture No. MC-2026-088\n\nDate facture 14/03/2026\n\nSous-total 1 234,56\n\nTVA 20% 246,91\n\nTotal TTC 1481,47 EUR",
+      "confidence": 88,
+      "words": 25
+    },
+    "38-degraded-third": {
+      "text": "SILVER BIRCH STUDIO i oo\n30 Alder Street, Burlington VT 05401 B SR\nINVOICE |\n\nInvoice No. SB-9042 | | | —\nInvoice Date 2026-10-03\nSubtotal 640.00\nTax 8% : I : 51.20\nTOTAL : : $691.20",
+      "confidence": 70,
+      "words": 37
+    },
+    "39-us-plain-2": {
+      "text": "RIDGELINE OUTDOOR CO.\n\n77 Timber Road, Bend OR 97703\n\nINVOICE\n\nInvoice No. RO-1204\n\nInvoice Date September 3, 2026\n\nSubtotal 2,480.00\n\nTax 8% 198.40\n\nTOTAL USD 2,678.40",
+      "confidence": 94,
+      "words": 26
+    },
+    "40-uk-ambiguous": {
+      "text": "THISTLE & TWINE\n\n2 Mercer Walk, Edinburgh EH3 9QA\n\nINVOICE\n\nInvoice No. TT-4471\n\nInvoice Date 03/09/2026\n\nSubtotal 1,250.00\n\nVAT 20% 250.00\nTOTAL GBP 1,500.00",
+      "confidence": 93,
+      "words": 24
     }
   }
 }

@@ -36,6 +36,7 @@ const names = [
   'extractOcrCandidates', 'extractGroundDraft', 'extractCandidateText',
   'extractMoneyValue', 'extractMoneyTokens', 'extractLastMoney', 'extractIsoDate',
   'extractAmountTriple', 'extractIdFromLine', 'extractCurrency', 'extractHeaderLine',
+  'extractTableItems',
   'extractLabelValue', 'extractLabelLike', 'extractLocaleHint',
   'extractEvidenceVerdict', 'extractOutputTemplate', 'extractCoerce',
   'extractCanonical', 'extractHash', 'extractNextStep', 'extractParseVerdict', 'extractScore',
@@ -311,6 +312,56 @@ eq('a label-above-value subtotal is found on the next line', ac('subtotal').valu
 eq('a label-above-value total is found on the next line', ac('total').value, 1134);
 eq('the vendor is still the header, not the title', ac('vendor').value, 'HARBORLINE FREIGHT');
 check('a bare label is recognized', X.extractLabelLike('TOTAL') && !X.extractLabelLike('$1,134.00'));
+
+console.log('\nheader cleanup, table line items and inferred components');
+eq('box artefacts are not part of the vendor name',
+  X.extractHeaderLine(['| IRONWOOD ELECTRIC oo |']), 'IRONWOOD ELECTRIC');
+eq('a trailing box fragment is dropped',
+  X.extractHeaderLine(['RIDGELINE PLUMBING | a |']), 'RIDGELINE PLUMBING');
+eq('a business suffix survives', X.extractHeaderLine(['Marigold Paper Co.']), 'Marigold Paper Co.');
+const tableLines = ['DESCRIPTION QTY RATE AMOUNT', 'Business cards, 500 2 45.00 90.00',
+  'double-sided', 'Letterhead, 250 sheets 1 60.00 60.00', 'Subtotal 186.00'];
+const tableItems = X.extractTableItems(tableLines);
+eq('a wrapped description continues its row', tableItems[0].description, 'Business cards, 500 double-sided');
+eq('quantity and amount come from the row', [tableItems[0].quantity, tableItems[0].amount], [2, 90]);
+eq('the totals line ends the table', tableItems.length, 2);
+const exemptTax = X.extractOcrCandidates(['WILLOW CREEK', 'Subtotal 480.00', 'TOTAL $480.00'].join('\n'), schema);
+eq('unprinted tax is inferred from total - subtotal',
+  (exemptTax.find(c => c.field === 'tax') || {}).value, 0);
+eq('a slash-heavy invoice id keeps every segment',
+  X.extractIdFromLine('Invoice No. AB/2026/0042'), 'AB/2026/0042');
+eq('a CAD marker is recognized', X.extractCurrency('TOTAL CAD 226.00'), 'CAD');
+eq('CAD resolves an ambiguous date month-first', X.extractLocaleHint('TOTAL CAD 03/04/2026'), 'US');
+const tableCandidates = X.extractOcrCandidates(tableLines.join('\n'), schema);
+const tableCandidate = tableCandidates.find(c => c.field === 'line_items') || {};
+eq('a printed table becomes one line_items candidate',
+  (tableCandidate.value || []).length, 2);
+eq('a candidate-backed value is grounded by its printed evidence',
+  X.extractGrounding({ subtotal: 860 }, 'Tax 68.80 Amount Due $928.80', schema,
+    { candidates: [{ field: 'subtotal', value: 860, confidence: 'high' }] }), []);
+eq('a space thousands separator is parsed', X.extractMoneyValue('1 234,56'), 1234.56);
+eq('a space thousands separator is tokenized',
+  X.extractMoneyTokens('Sous-total 1 234,56').map(t => t.value), [1234.56]);
+eq('repeated trailing scan debris is dropped',
+  X.extractHeaderLine(['SILVER BIRCH STUDIO i oo']), 'SILVER BIRCH STUDIO');
+const italian = ['FORNO VECCHIO SRL', 'Fattura No.  FT-2026-077', 'Data  14/03/2026',
+  'Imponibile 1.240,00', 'IVA 22% 272,80', 'Totale 1.51280 EUR'].join('\n');
+const italianC = X.extractOcrCandidates(italian, schema);
+const ic = f => italianC.find(c => c.field === f) || {};
+eq('Italian labels ground the subtotal and tax', [ic('subtotal').value, ic('tax').value], [1240, 272.8]);
+eq('a lost decimal separator is recovered from the arithmetic', ic('total').value, 1512.8);
+const dutch = ['VAANDRAGER TECHNIEK', 'Subtotaal 680,00', 'BTW 21% 142,80',
+  'Totaal 822 80 EUR'].join('\n');
+const dutchC = X.extractOcrCandidates(dutch, schema);
+eq('a comma read as a space is still recovered',
+  (dutchC.find(c => c.field === 'total') || {}).value, 822.8);
+const itemTable = ['ITEM QTY PRICE TOTAL', 'Oak shelf 2 30.00 60.00',
+  'Brass hooks 3 15.00 45.00'].join('\n');
+eq('an ITEM/PRICE table header is recognized',
+  X.extractTableItems(itemTable.split('\n')).length, 2);
+const noSubtotal = X.extractOcrCandidates(['NORTHGATE', 'Tax 8% 68.80', 'Amount Due $928.80'].join('\n'), schema);
+eq('an unprinted subtotal is inferred from total - tax',
+  (noSubtotal.find(c => c.field === 'subtotal') || {}).value, 860);
 
 const decoy = ['WESTGATE OFFICE SUPPLY', '19 Commerce Drive, Reno NV 89502',
   'Previous balance 2,400.00', 'Amount paid 1,000.00', 'Subtotal 1,248.00',

@@ -108,13 +108,16 @@ function evaluate(X, doc, capture) {
   const checks = X.extractValidate(draft, manifest.schema, X.extractMathRule('subtotal, tax, total'));
   const locale = X.extractLocaleHint ? X.extractLocaleHint(text) : null;
   const grounding = X.extractGrounding
-    ? (locale ? X.extractGrounding(draft, text, manifest.schema, { locale }) : X.extractGrounding(draft, text, manifest.schema))
+    ? X.extractGrounding(draft, text, manifest.schema, { locale, candidates })
     : [];
   const evidence = X.extractEvidenceVerdict({
     draft, schema: manifest.schema, checks, candidates, grounding,
     ocrConfidence: capture.confidence,
   });
   const score = X.extractScore(draft, doc.expected);
+  const lineScore = doc.line_items_expected
+    ? X.extractScore({ line_items: draft.line_items }, { line_items: doc.line_items_expected })
+    : null;
   const fields = X.extractFieldReport
     ? X.extractFieldReport(draft, doc.expected)
     : (score ? score.detail : []);
@@ -126,6 +129,7 @@ function evaluate(X, doc, capture) {
     candidates: candidates.length,
     anchored: seeded.applied.length,
     score: score ? score.score : null,
+    lineScore: lineScore ? lineScore.score : null,
     tier: score ? score.tier : null,
     verdict: evidence.ok ? 'verified' : 'review',
     reason: evidence.reason,
@@ -139,11 +143,12 @@ function evaluate(X, doc, capture) {
 function pct(v) { return v == null ? '  —  ' : `${(v * 100).toFixed(1)}%`.padStart(6); }
 
 function table(rows) {
-  console.log('  #  document                    split     OCR   anchored  score   verdict   missed');
+  console.log('  #  document                    split     OCR   anchored  score   items   verdict   missed');
   rows.forEach((r, i) => {
     console.log(`  ${String(i + 1).padStart(2)}  ${r.id.padEnd(26)}  ${r.split.padEnd(8)}  ` +
       `${r.ocrConfidence == null ? '—' : Math.round(r.ocrConfidence) + '%'}  ${String(r.anchored).padStart(8)}  ` +
-      `${pct(r.score)}  ${r.verdict.padEnd(8)}  ${r.missing.length ? r.missing.join(',') : '—'}`);
+      `${pct(r.score)}  ${pct(r.lineScore)}  ${r.verdict.padEnd(8)}  ` +
+      `${r.missing.length ? r.missing.join(',') : '—'}`);
   });
 }
 
@@ -162,6 +167,12 @@ function summary(rows, label) {
     const s = list.filter(r => r.score != null);
     const m = s.length ? s.reduce((a, r) => a + r.score, 0) / s.length : null;
     console.log(`  ${split.padEnd(10)} ${list.length} doc(s) · mean ${m == null ? '—' : (m * 100).toFixed(1) + '%'}`);
+  }
+  const withItems = rows.filter(r => r.lineScore != null);
+  if (withItems.length) {
+    const m = withItems.reduce((a, r) => a + r.lineScore, 0) / withItems.length;
+    console.log(`  line items ${withItems.length} doc(s) · mean ${(m * 100).toFixed(1)}% · ` +
+      `exact ${withItems.filter(r => r.lineScore >= 0.999).length}/${withItems.length}`);
   }
   return mean;
 }
@@ -204,6 +215,7 @@ if (has('json')) {
       mean: currentMean,
       pass90: rows.filter(r => r.score != null && r.score >= 0.9).length,
       verified: rows.filter(r => r.verdict === 'verified').length,
+      lineItems: rows.filter(r => r.lineScore != null).map(r => ({ id: r.id, score: r.lineScore })),
     },
     rows,
   };
